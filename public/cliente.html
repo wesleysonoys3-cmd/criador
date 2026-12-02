@@ -168,6 +168,7 @@ async function atualizar(){
 
 function init(){
   const app = document.getElementById('app');
+  if(location.protocol === 'file:'){ app.innerHTML = '<div class="empty" style="color:#92400e">⚠️ Página aberta como arquivo (file://). Abra pelo servidor, ex.: <b>http://localhost:3000/cliente.html?token=SEU_TOKEN</b></div>'; return; }
   if(!TOKEN){ app.innerHTML = '<div class="empty">Link inválido: token ausente.</div>'; return; }
   // 1) Render imediato do cache local (offline-first)
   try{

@@ -130,6 +130,8 @@
 const API = '/api/freelance';
 let JOBS = [];
 let checkinJobId = null;
+const IS_FILE = location.protocol === 'file:';
+const FILE_WARN = '<div class="empty" style="color:#92400e">⚠️ Página aberta como arquivo (file://). Abra pelo servidor, ex.: <b>http://localhost:3000/freelance.html</b></div>';
 
 function toast(msg){
   const t = document.getElementById('toast');
@@ -143,6 +145,7 @@ function openModal(id){ document.getElementById(id).classList.add('open'); }
 function closeModal(id){ document.getElementById(id).classList.remove('open'); }
 
 async function loadJobs(){
+  if(IS_FILE){ document.getElementById('jobs').innerHTML = FILE_WARN; return; }
   try{
     const r = await fetch(API + '/jobs');
     const data = await r.json();
