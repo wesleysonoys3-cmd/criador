@@ -24,7 +24,8 @@
     { id: "youtube", name: "YouTube" },
     { id: "historico", name: "Histórico" },
     { id: "btc", name: "BTC Market" },
-    { id: "quantfury", name: "Quantfury" }
+    { id: "quantfury", name: "Quantfury" },
+    { id: "freelance", name: "Freelancer" }
   ];
   // Módulos da SPA principal exibidos como apps. Cada um abre a aba
   // correspondente num iframe via rota "/index.html?tab=<id>" (reaproveita as telas existentes).
@@ -46,7 +47,7 @@
     { id: "inteligencia", name: "Inteligência", apps: ["agent", "memoria", "pesquisa", "curriculos"] },
     { id: "criacao", name: "Criação", apps: ["autoclips", "gamestudio", "jogos", "tigrinho", "studio", "gallery"] },
     { id: "desenvolvimento", name: "Desenvolvimento", apps: ["projetos", "browser", "files", "terminal"] },
-    { id: "gerenciamento", name: "Gerenciamento", apps: ["launcher", "settings", "calculator", "email", "youtube", "historico", "btc", "quantfury"] }
+    { id: "gerenciamento", name: "Gerenciamento", apps: ["launcher", "settings", "calculator", "email", "youtube", "historico", "btc", "quantfury", "freelance"] }
   ];
   // Papéis de parede prontos (aparência de SO) — usados em Configurações.
   var WALLPAPER_PRESETS = [
@@ -63,9 +64,9 @@
     accent: "violet",
     wallpaper: "",
     labels: {},
-    order: ["launcher", "projetos", "browser", "studio", "files", "email", "terminal", "agent", "settings", "gallery", "calculator", "gamestudio", "autoclips", "youtube", "historico", "jogos", "tigrinho", "curriculos", "memoria", "pesquisa", "btc", "quantfury"],
+    order: ["launcher", "projetos", "browser", "studio", "files", "email", "terminal", "agent", "settings", "gallery", "calculator", "gamestudio", "autoclips", "youtube", "historico", "jogos", "tigrinho", "curriculos", "memoria", "pesquisa", "btc", "quantfury", "freelance"],
     // Ícones exibidos na área de trabalho (conjunto enxuto; o restante fica na central de aplicativos).
-    desktop: ["agent", "browser", "projetos", "studio", "gamestudio", "files", "settings"],
+    desktop: ["agent", "browser", "projetos", "studio", "gamestudio", "files", "settings", "freelance"],
     dock: ["launcher", "projetos", "browser", "studio", "files", "email", "agent", "settings", "calculator", "gallery", "terminal"],
     taskHistory: [],
     favorites: [],
@@ -128,6 +129,11 @@
         if (existing.project && typeof existing.project === "string") result.project = existing.project;
       } catch (e) {}
     }
+    // Apps novos (ex.: Freelancer) aparecem para quem já tem preferências
+    // salvas neste aparelho, sem exigir reset das configurações.
+    if (result.desktop && result.desktop.length && result.desktop.indexOf("freelance") < 0) {
+      result.desktop.push("freelance");
+    }
     return result;
   }
 
@@ -177,6 +183,7 @@
       historico: '<rect width="64" height="64" rx="14" fill="#0369a1"/><g fill="none" stroke="#e0f2fe" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 32a12 12 0 1 0 4-9"/><path d="M20 18v6h6"/><path d="M32 25v8l6 4"/></g>',
       btc: '<circle cx="32" cy="32" r="25" fill="#f7931a"/><g fill="none" stroke="#fff" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"><path d="M27 16h7a7 7 0 0 1 0 14h-7zM27 30h9a7 7 0 0 1 0 14h-9z"/><path d="M23 16h4M23 44h4M30 12v6M30 42v6"/></g>',
       quantfury: '<rect width="64" height="64" rx="14" fill="#0b1220"/><path d="M14 44l11-13 10 6 15-19" fill="none" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="18" r="4.5" fill="#34d399"/>',
+      freelance: '<rect width="64" height="64" rx="14" fill="#6d28d9"/><rect x="14" y="13" width="36" height="41" rx="6" fill="#f5f3ff"/><rect x="24" y="9" width="16" height="9" rx="3" fill="#c4b5fd"/><path d="M21 27h22M21 35h22M21 43h13" stroke="#7c3aed" stroke-width="3" stroke-linecap="round"/>',
       launcher: '<rect width="64" height="64" rx="14" fill="#4c1d95"/><g fill="#fff"><rect x="13" y="13" width="16" height="16" rx="5"/><rect x="35" y="13" width="16" height="16" rx="5"/><rect x="13" y="35" width="16" height="16" rx="5"/><rect x="35" y="35" width="16" height="16" rx="5"/></g><circle cx="42" cy="42" r="4" fill="#f97316"/>',
       projetos: '<rect width="64" height="64" rx="14" fill="#7c3aed"/><path d="M12 22h14l5 5h21a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z" fill="#fff"/><path d="M8 34h48" stroke="#7c3aed" stroke-width="2"/>'
     };
@@ -398,6 +405,7 @@
     else if (win.appId === "settings") renderSettings(win);
     else if (win.appId === "launcher") renderLauncher(win);
     else if (win.appId === "projetos") renderProjetos(win);
+    else if (win.appId === "freelance") renderFreelance(win);
     else if (Object.prototype.hasOwnProperty.call(MODULE_APPS, win.appId)) renderModuleApp(win, win.appId);
   }
 
@@ -939,6 +947,18 @@
       + '<div class="module-loading" id="' + win.id + '-module-note">Abrindo ' + escapeHtml(label) + '…</div>';
     var frame = document.getElementById(win.id + "-module-frame");
     var note = document.getElementById(win.id + "-module-note");
+    if (frame && note) frame.onload = function () { note.style.display = "none"; };
+    setStatusLine(win, label + " pronto");
+  }
+
+  // Painel do Freelancer · página isolada servida pelo Node em /freelance.html.
+  // Não é uma aba da SPA principal, então abre em iframe próprio.
+  function renderFreelance(win) {
+    var label = labelFor("freelance");
+    win.content.innerHTML = '<iframe class="module-frame" id="' + win.id + '-freelance-frame" title="' + escapeHtml(label) + '" sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-modals" src="/freelance.html"></iframe>'
+      + '<div class="module-loading" id="' + win.id + '-freelance-note">Abrindo ' + escapeHtml(label) + '…</div>';
+    var frame = document.getElementById(win.id + "-freelance-frame");
+    var note = document.getElementById(win.id + "-freelance-note");
     if (frame && note) frame.onload = function () { note.style.display = "none"; };
     setStatusLine(win, label + " pronto");
   }
