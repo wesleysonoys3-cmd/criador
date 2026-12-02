@@ -52,6 +52,7 @@ import * as PesquisaSvc from './pesquisa/service.js';
 import * as AutoclipsSvc from './autoclips/service.js';
 import * as YouTubeSvc from './youtube/service.js';
 import * as AnalyticsSvc from './analytics/service.js';
+import FreelancerRoutes from './freelancer_routes.js';
 const BTC_MI_DATA_DIR = path.resolve(process.cwd(), 'btc_market/data');
 const JOGOS_DATA_DIR = path.resolve(process.cwd(), 'jogos/data');
 const CURRICULOS_DATA_DIR = path.resolve(process.cwd(), 'curriculos/data');
@@ -2007,6 +2008,8 @@ app.post('/api/tinave/ai', async (req, res) => {
    carregada dentro das janelas do próprio OS — deixou de ser a abertura. */
 app.get('/', (req, res) => res.redirect('/tiagent-os/'));
 app.use('/', express.static(path.join(__dirname, 'public')));
+// Módulo isolado de freelancer (Firestore + WhatsApp + portal do contratante)
+app.use('/api/freelance', FreelancerRoutes);
 
 function sanitizeForInternet(text) {
   if (text == null) return '';

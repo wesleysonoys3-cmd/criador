@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#7c3aed" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Freelancer" />
+<title>Controle Freelancer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<style>
+  :root{
+    --roxo:#7c3aed; --roxo-esc:#6d28d9; --roxo-clr:#a78bfa;
+    --bg:#f5f3ff; --card:#ffffff; --txt:#1e1b3a; --mut:#6b7280;
+    --ok:#16a34a; --ok-bg:#dcfce7; --pend:#d97706; --pend-bg:#fef3c7;
+    --borda:#ede9fe;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,sans-serif;
+    background:var(--bg); color:var(--txt); padding:16px 14px 90px; max-width:640px; margin:0 auto;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1{font-size:20px;margin:0 0 2px;font-weight:700;}
+  .sub{color:var(--mut);font-size:13px;margin:0 0 16px;}
+  .card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 4px 18px rgba(124,58,237,.08);border:1px solid var(--borda);}
+  .summary{background:linear-gradient(135deg,var(--roxo),var(--roxo-esc));color:#fff;border:none;display:flex;gap:12px;}
+  .summary .box{flex:1;text-align:center;}
+  .summary .box .lbl{font-size:12px;opacity:.85;}
+  .summary .box .val{font-size:22px;font-weight:800;margin-top:4px;}
+  button{font-family:inherit;cursor:pointer;border:none;}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;
+    padding:15px;border-radius:14px;font-size:16px;font-weight:700;background:var(--roxo);color:#fff;transition:.15s;}
+  .btn:active{transform:scale(.98);}
+  .btn.sec{background:#fff;color:var(--roxo);border:1.5px solid var(--roxo-clr);}
+  .btn.ghost{background:var(--bg);color:var(--roxo-esc);}
+  .btn.small{padding:11px 8px;font-size:13px;border-radius:11px;}
+  .btn.ok{background:var(--ok);}
+  .btn.zap{background:#25d366;}
+  .row{display:flex;gap:8px;margin-top:10px;}
+  label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px;color:#4c1d95;}
+  input,select,textarea{width:100%;padding:13px;border-radius:12px;border:1.5px solid var(--borda);
+    font-size:16px;font-family:inherit;background:#fbfaff;color:var(--txt);outline:none;}
+  input:focus,textarea:focus{border-color:var(--roxo-clr);}
+  .job{border-left:5px solid var(--roxo);}
+  .job-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+  .job-title{font-size:17px;font-weight:800;margin:0;}
+  .badge{font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;white-space:nowrap;}
+  .badge.pend{background:var(--pend-bg);color:var(--pend);}
+  .badge.pago{background:var(--ok-bg);color:var(--ok);}
+  .meta{display:flex;gap:16px;margin:10px 0;font-size:13px;color:var(--mut);}
+  .meta b{display:block;font-size:16px;color:var(--txt);}
+  .subtotal{font-size:15px;font-weight:800;color:var(--roxo-esc);}
+  .entries{margin-top:10px;border-top:1px dashed var(--borda);padding-top:8px;display:none;}
+  .entries.open{display:block;}
+  .entry{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px solid #f3f0ff;}
+  .entry:last-child{border-bottom:none;}
+  .entry span:last-child{font-weight:700;color:var(--roxo-esc);}
+  .linkbtn{background:none;color:var(--roxo);font-size:13px;font-weight:600;padding:6px 0;}
+  .modal-bg{position:fixed;inset:0;background:rgba(30,27,58,.5);display:none;align-items:flex-end;z-index:50;}
+  .modal-bg.open{display:flex;}
+  .modal{background:#fff;width:100%;max-width:640px;margin:0 auto;border-radius:22px 22px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));}
+  .modal h2{margin:0 0 4px;font-size:18px;}
+  .modal .muted{color:var(--mut);font-size:13px;margin:0 0 8px;}
+  .chk{display:flex;align-items:center;gap:10px;margin:14px 0;font-size:14px;font-weight:600;color:#4c1d95;}
+  .chk input{width:22px;height:22px;}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(90px);
+    background:#1e1b3a;color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;z-index:99;transition:.25s;max-width:90%;text-align:center;}
+  .toast.show{transform:translateX(-50%) translateY(0);}
+  .empty{text-align:center;color:var(--mut);padding:30px 10px;font-size:14px;}
+  .saving{opacity:.6;pointer-events:none;}
+</style>
+</head>
+<body>
+  <h1>Controle Freelancer</h1>
+  <p class="sub">Diárias e serviços · pagamento via PIX</p>
+
+  <div class="card summary">
+    <div class="box"><div class="lbl">Total a Receber</div><div class="val" id="sum-total">R$ 0,00</div></div>
+    <div class="box"><div class="lbl">Dias Trabalhados</div><div class="val" id="sum-dias">0</div></div>
+  </div>
+
+  <button class="btn" id="btn-nova">+ Nova Obra / Serviço</button>
+
+  <div id="jobs"></div>
+
+  <!-- Modal Nova Obra -->
+  <div class="modal-bg" id="modal-nova">
+    <div class="modal">
+      <h2>Nova Obra / Serviço</h2>
+      <p class="muted">Cadastre o local e combine a diária.</p>
+      <label>Local da Obra / Serviço</label>
+      <input id="f-workLocation" placeholder="Ex: Galpão Asa Norte" />
+      <label>WhatsApp do Contratante</label>
+      <input id="f-clientPhone" inputmode="numeric" placeholder="5561999999999" />
+      <label>Valor da Diária (R$)</label>
+      <input id="f-dailyRate" inputmode="decimal" placeholder="150" />
+      <label>Chave PIX</label>
+      <input id="f-pixKey" value="03912415161" />
+      <div class="row">
+        <button class="btn sec" onclick="closeModal('modal-nova')">Cancelar</button>
+        <button class="btn" id="btn-salvar-obra">Salvar Obra</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Check-in -->
+  <div class="modal-bg" id="modal-checkin">
+    <div class="modal">
+      <h2>Check-in de Hoje</h2>
+      <p class="muted" id="ci-local"></p>
+      <label>Data</label>
+      <input id="ci-date" type="date" />
+      <label>Descrição do Serviço</label>
+      <input id="ci-desc" placeholder="Ex: Pintura, montagem, carga..." />
+      <label class="chk"><input type="checkbox" id="ci-notify" checked /> Notificar contratante no WhatsApp</label>
+      <div class="row">
+        <button class="btn sec" onclick="closeModal('modal-checkin')">Cancelar</button>
+        <button class="btn ok" id="btn-checkin-confirm">Registrar Diária</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const API = '/api/freelance';
+let JOBS = [];
+let checkinJobId = null;
+
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._t); t._t = setTimeout(()=>t.classList.remove('show'), 2600);
+}
+function brl(v){ return 'R$ ' + (Number(v)||0).toFixed(2).replace('.',','); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function todayISO(){ const d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+function openModal(id){ document.getElementById(id).classList.add('open'); }
+function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+
+async function loadJobs(){
+  try{
+    const r = await fetch(API + '/jobs');
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.error || 'Falha ao carregar');
+    JOBS = data.jobs || [];
+    document.getElementById('sum-total').textContent = brl(data.totalAReceber);
+    document.getElementById('sum-dias').textContent = data.totalDias || 0;
+    renderJobs();
+  }catch(e){
+    document.getElementById('jobs').innerHTML = '<div class="empty">Não foi possível carregar. '+esc(e.message)+'</div>';
+  }
+}
+
+function renderJobs(){
+  const wrap = document.getElementById('jobs');
+  if(!JOBS.length){ wrap.innerHTML = '<div class="empty">Nenhuma obra cadastrada ainda.</div>'; return; }
+  wrap.innerHTML = JOBS.map(job=>{
+    const paid = job.status === 'pago';
+    const rows = job.entries.length ? job.entries
+      .slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)))
+      .map(e=>`<div class="entry"><span>${esc(e.date)} — ${esc(e.description)}</span><span>${brl(e.amount)}</span></div>`).join('')
+      : '<div class="entry"><span>Sem dias registrados</span><span></span></div>';
+    return `
+    <div class="card job">
+      <div class="job-head">
+        <div>
+          <p class="job-title">${esc(job.workLocation)}</p>
+          <div class="meta">
+            <div>Diária<b>${brl(job.dailyRate)}</b></div>
+            <div>Dias<b>${job.totalDays}</b></div>
+          </div>
+        </div>
+        <span class="badge ${paid?'pago':'pend'}">${paid?'PAGO':'PENDENTE'}</span>
+      </div>
+      <div class="subtotal">Subtotal: ${brl(job.total)}</div>
+      <div class="row">
+        <button class="btn ok small" onclick="openCheckin('${job.id}')">✅ Fazer Check-in Hoje</button>
+        <button class="btn ghost small" onclick="toggleStatus('${job.id}','${job.status}')">${paid?'↩︎ Marcar Pendente':'💵 Marcar Pago'}</button>
+      </div>
+      <div class="row">
+        <button class="btn sec small" onclick="copiarLink('${job.shareToken}')">🔗 Copiar Link</button>
+        <button class="btn zap small" onclick="enviarZap('${job.id}')">💬 Enviar Zap</button>
+        <button class="btn sec small" onclick='gerarRecibo(${JSON.stringify(job).replace(/'/g,"&#39;")})'>📄 Recibo PDF</button>
+      </div>
+      <button class="linkbtn" onclick="toggleEntries(this)">▸ Ver dias registrados (${job.totalDays})</button>
+      <div class="entries">${rows}</div>
+    </div>`;
+  }).join('');
+}
+
+function toggleEntries(btn){
+  const box = btn.nextElementSibling;
+  box.classList.toggle('open');
+  btn.textContent = (box.classList.contains('open')?'▾ ':'▸ ') + 'Ver dias registrados (' + box.querySelectorAll('.entry').length + ')';
+}
+
+async function criarObra(){
+  const body = {
+    workLocation: document.getElementById('f-workLocation').value.trim(),
+    clientPhone: document.getElementById('f-clientPhone').value.trim(),
+    dailyRate: Number(document.getElementById('f-dailyRate').value),
+    pixKey: document.getElementById('f-pixKey').value.trim() || '03912415161',
+  };
+  if(!body.workLocation){ toast('Informe o local da obra.'); return; }
+  if(!body.dailyRate || body.dailyRate<=0){ toast('Informe o valor da diária.'); return; }
+  const btn = document.getElementById('btn-salvar-obra'); btn.classList.add('saving');
+  try{
+    const r = await fetch(API + '/jobs', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.error || 'Falha ao salvar');
+    ['f-workLocation','f-clientPhone','f-dailyRate'].forEach(id=>document.getElementById(id).value='');
+    closeModal('modal-nova'); toast('Obra cadastrada!'); loadJobs();
+  }catch(e){ toast('Erro: '+e.message); }
+  finally{ btn.classList.remove('saving'); }
+}
+
+function openCheckin(id){
+  checkinJobId = id;
+  const job = JOBS.find(j=>j.id===id);
+  document.getElementById('ci-local').textContent = job ? job.workLocation : '';
+  document.getElementById('ci-date').value = todayISO();
+  document.getElementById('ci-desc').value = '';
+  document.getElementById('ci-notify').checked = true;
+  openModal('modal-checkin');
+}
+
+async function confirmarCheckin(){
+  if(!checkinJobId) return;
+  const body = {
+    date: document.getElementById('ci-date').value || todayISO(),
+    description: document.getElementById('ci-desc').value.trim(),
+    notifyWhatsapp: document.getElementById('ci-notify').checked,
+  };
+  const btn = document.getElementById('btn-checkin-confirm'); btn.classList.add('saving');
+  try{
+    const r = await fetch(API + '/jobs/' + checkinJobId + '/entries', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.error || 'Falha no check-in');
+    closeModal('modal-checkin');
+    if(body.notifyWhatsapp && data.whatsapp && data.whatsapp.ok===false){ toast('Check-in salvo. WhatsApp não enviado.'); }
+    else { toast('Check-in registrado!'); }
+    loadJobs();
+  }catch(e){ toast('Erro: '+e.message); }
+  finally{ btn.classList.remove('saving'); }
+}
+
+async function toggleStatus(id, atual){
+  const novo = atual==='pago' ? 'pendente' : 'pago';
+  try{
+    const r = await fetch(API + '/jobs/' + id + '/status', {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:novo})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.error || 'Falha ao atualizar');
+    toast(novo==='pago' ? 'Marcado como PAGO' : 'Marcado como PENDENTE');
+    loadJobs();
+  }catch(e){ toast('Erro: '+e.message); }
+}
+
+async function copiarLink(token){
+  const url = location.origin + '/cliente.html?token=' + encodeURIComponent(token);
+  try{
+    if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(url); }
+    else { const ta=document.createElement('textarea'); ta.value=url; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    toast('Link copiado!');
+  }catch(e){ prompt('Copie o link:', url); }
+}
+
+async function enviarZap(id){
+  try{
+    const r = await fetch(API + '/jobs/' + id + '/send-whatsapp', {method:'POST'});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.error || 'Falha ao enviar');
+    if(data.whatsapp && data.whatsapp.ok===false){ toast('Não enviado: ' + (data.whatsapp.error||'verifique WhatsApp do contratante')); }
+    else { toast('Resumo enviado no WhatsApp!'); }
+  }catch(e){ toast('Erro: '+e.message); }
+}
+
+function gerarRecibo(job){
+  try{
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    const total = Number(job.total)||0;
+    doc.setFillColor(124,58,237); doc.rect(0,0,210,30,'F');
+    doc.setTextColor(255,255,255); doc.setFontSize(18); doc.setFont(undefined,'bold');
+    doc.text('RECIBO DE SERVIÇOS', 14, 15);
+    doc.setFontSize(11); doc.setFont(undefined,'normal');
+    doc.text('Local: ' + (job.workLocation||'-'), 14, 24);
+
+    doc.setTextColor(30,27,58);
+    const body = (job.entries||[]).length
+      ? job.entries.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)))
+          .map(e=>[e.date, e.description, brl(e.amount)])
+      : [['-','Nenhum dia registrado','R$ 0,00']];
+
+    doc.autoTable({
+      startY: 38,
+      head: [['Data','Serviço','Valor']],
+      body,
+      theme:'grid',
+      headStyles:{fillColor:[124,58,237], textColor:255, fontStyle:'bold'},
+      styles:{fontSize:11, cellPadding:3},
+      columnStyles:{0:{cellWidth:32},2:{halign:'right',cellWidth:32}},
+    });
+
+    let y = doc.lastAutoTable.finalY + 10;
+    doc.setFontSize(12); doc.setFont(undefined,'bold');
+    doc.text('Total de dias: ' + (job.totalDays||0), 14, y); y += 7;
+    doc.text('Valor total: ' + brl(total), 14, y); y += 7;
+    doc.setFont(undefined,'normal'); doc.setFontSize(11);
+    doc.text('Chave PIX (CPF): ' + (job.pixKey || '03912415161'), 14, y);
+    y += 12;
+    doc.setFontSize(9); doc.setTextColor(120,120,120);
+    doc.text('Gerado em ' + new Date().toLocaleString('pt-BR'), 14, y);
+
+    const nome = (job.workLocation||'obra').replace(/[^\w\-]+/g,'_').slice(0,40);
+    doc.save('recibo-' + nome + '.pdf');
+    toast('Recibo gerado!');
+  }catch(e){ toast('Erro ao gerar PDF: ' + e.message); }
+}
+
+document.getElementById('btn-nova').onclick = ()=>openModal('modal-nova');
+document.getElementById('btn-salvar-obra').onclick = criarObra;
+document.getElementById('btn-checkin-confirm').onclick = confirmarCheckin;
+document.querySelectorAll('.modal-bg').forEach(m=>m.addEventListener('click',e=>{ if(e.target===m) m.classList.remove('open'); }));
+
+loadJobs();
+setInterval(loadJobs, 30000);
+</script>
+</body>
+</html>

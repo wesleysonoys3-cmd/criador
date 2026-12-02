@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#7c3aed" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Meu Extrato" />
+<meta name="mobile-web-app-capable" content="yes" />
+<title>Extrato do Contratante</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root{ --roxo:#7c3aed; --roxo-esc:#6d28d9; --bg:#f5f3ff; --card:#fff; --txt:#1e1b3a; --mut:#6b7280; --ok:#16a34a; --ok-bg:#dcfce7; --pend:#d97706; --pend-bg:#fef3c7; --borda:#ede9fe; }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,sans-serif;background:var(--bg);color:var(--txt);margin:0;padding:16px 14px 40px;max-width:640px;margin:0 auto;-webkit-font-smoothing:antialiased;}
+  h1{font-size:19px;margin:0 0 2px;}
+  .sub{color:var(--mut);font-size:13px;margin:0 0 16px;}
+  .card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 4px 18px rgba(124,58,237,.08);border:1px solid var(--borda);}
+  .hero{background:linear-gradient(135deg,var(--roxo),var(--roxo-esc));color:#fff;border:none;text-align:center;}
+  .hero .lbl{font-size:13px;opacity:.9;}
+  .hero .total{font-size:34px;font-weight:800;margin:6px 0;}
+  .hero .dias{font-size:13px;opacity:.9;}
+  .status{display:inline-block;font-size:12px;font-weight:800;padding:5px 12px;border-radius:999px;margin-top:8px;}
+  .status.pend{background:var(--pend-bg);color:var(--pend);}
+  .status.pago{background:var(--ok-bg);color:var(--ok);}
+  .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
+  .head h2{font-size:15px;margin:0;}
+  .entry{display:flex;justify-content:space-between;font-size:14px;padding:9px 0;border-bottom:1px solid #f3f0ff;}
+  .entry:last-child{border-bottom:none;}
+  .entry .d{color:var(--mut);font-size:12px;}
+  .entry span:last-child{font-weight:700;color:var(--roxo-esc);}
+  .pix{text-align:center;}
+  #pix-qrcode{display:inline-block;padding:12px;background:#fff;border-radius:14px;border:1px solid var(--borda);margin:6px auto 12px;}
+  #pix-qrcode img,#pix-qrcode canvas{display:block;margin:0 auto;}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:15px;border-radius:14px;font-size:16px;font-weight:700;background:var(--roxo);color:#fff;border:none;cursor:pointer;}
+  .btn:active{transform:scale(.98);}
+  .btn.sec{background:#fff;color:var(--roxo);border:1.5px solid #a78bfa;}
+  .pixkey{margin-top:10px;font-size:14px;color:var(--txt);background:var(--bg);border-radius:12px;padding:12px;word-break:break-all;}
+  .pixkey b{color:var(--roxo-esc);}
+  .row{display:flex;gap:8px;margin-top:10px;}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(90px);background:#1e1b3a;color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;z-index:99;transition:.25s;max-width:90%;text-align:center;}
+  .toast.show{transform:translateX(-50%) translateY(0);}
+  .empty{text-align:center;color:var(--mut);padding:40px 10px;font-size:15px;}
+  .muted{color:var(--mut);font-size:12px;text-align:center;margin-top:6px;}
+</style>
+</head>
+<body>
+  <h1>Meu Extrato</h1>
+  <p class="sub">Serviços contratados e pagamento via PIX</p>
+
+  <div id="app"><div class="empty">Carregando extrato…</div></div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+const STORE_KEY = 'cliente_extrato_' + TOKEN;
+const API = '/api/freelance/public/' + encodeURIComponent(TOKEN);
+
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),2400); }
+function brl(v){ return 'R$ ' + (Number(v)||0).toFixed(2).replace('.',','); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ---------- PIX BR Code (EMV) com CRC16-CCITT ---------- */
+function crc16(payload){
+  let crc = 0xFFFF;
+  for (let i=0;i<payload.length;i++){
+    crc ^= payload.charCodeAt(i) << 8;
+    for (let j=0;j<8;j++){
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4,'0');
+}
+function emv(id, value){ return id + String(String(value).length).padStart(2,'0') + value; }
+function limpar(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 ]/g,'').trim(); }
+function buildPix({ key, name, city, amount, txid }){
+  const mai = emv('26', emv('00','br.gov.bcb.pix') + emv('01', String(key).slice(0,77)));
+  let p = '';
+  p += emv('00','01');
+  p += mai;
+  p += emv('52','0000');
+  p += emv('53','986');
+  if (Number(amount) > 0) p += emv('54', Number(amount).toFixed(2));
+  p += emv('58','BR');
+  p += emv('59', limpar(name).slice(0,25) || 'RECEBEDOR');
+  p += emv('60', limpar(city).slice(0,15) || 'BRASILIA');
+  p += emv('62', emv('05', String(txid||'***').slice(0,25)));
+  p += '6304';
+  return p + crc16(p);
+}
+let PIX_PAYLOAD = '';
+
+function render(job){
+  const app = document.getElementById('app');
+  if (!job){ app.innerHTML = '<div class="empty">Extrato não encontrado.</div>'; return; }
+  const paid = job.status === 'pago';
+  const entries = (job.entries||[]).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const total = Number(job.total)||0;
+
+  const lista = entries.length
+    ? entries.map(e=>`<div class="entry"><span>${esc(e.description)}<div class="d">${esc(e.date)}</div></span><span>${brl(e.amount)}</span></div>`).join('')
+    : '<div class="entry"><span>Nenhum dia registrado</span><span></span></div>';
+
+  let pixHtml = '';
+  if (!paid && total > 0){
+    pixHtml = `
+      <div class="card pix">
+        <h2 style="text-align:center;margin:0 0 8px;">Pague com PIX</h2>
+        <div id="pix-qrcode"></div>
+        <button class="btn" id="btn-copiar-pix">📋 Copiar PIX Copia e Cola</button>
+        <div class="pixkey">Chave PIX (CPF): <b>${esc(job.pixKey || '03912415161')}</b></div>
+        <p class="muted">Após o pagamento, o contratante confirma a baixa.</p>
+      </div>`;
+  } else if (paid){
+    pixHtml = `<div class="card" style="text-align:center;color:#16a34a;font-weight:700;">✅ Serviço marcado como PAGO. Obrigado!</div>`;
+  }
+
+  app.innerHTML = `
+    <div class="card hero">
+      <div class="lbl">Local da Obra / Serviço</div>
+      <div style="font-size:18px;font-weight:800;margin:2px 0;">${esc(job.workLocation)}</div>
+      <div class="total">${brl(total)}</div>
+      <div class="dias">${job.totalDays||0} dia(s) trabalhado(s)</div>
+      <div class="status ${paid?'pago':'pend'}">${paid?'PAGO':'PENDENTE'}</div>
+    </div>
+
+    <div class="card">
+      <div class="head"><h2>Dias e Serviços</h2></div>
+      ${lista}
+    </div>
+
+    ${pixHtml}
+  `;
+
+  if (!paid && total > 0){
+    PIX_PAYLOAD = buildPix({
+      key: job.pixKey || '03912415161',
+      name: 'Tiago Melo',
+      city: 'Brasilia',
+      amount: total,
+      txid: '***',
+    });
+    const box = document.getElementById('pix-qrcode');
+    box.innerHTML = '';
+    if (window.QRCode){ new QRCode(box, { text: PIX_PAYLOAD, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M }); }
+    document.getElementById('btn-copiar-pix').onclick = async ()=>{
+      try{
+        if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(PIX_PAYLOAD); }
+        else { const ta=document.createElement('textarea'); ta.value=PIX_PAYLOAD; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+        toast('PIX copiado!');
+      }catch(e){ prompt('Copie o código PIX:', PIX_PAYLOAD); }
+    };
+  }
+}
+
+async function atualizar(){
+  if(!TOKEN) return;
+  try{
+    const r = await fetch(API, { cache:'no-store' });
+    const data = await r.json();
+    if(r.status === 404 || !data.ok){ if(!data.job) { /* mantém cache */ } return; }
+    localStorage.setItem(STORE_KEY, JSON.stringify(data.job));
+    render(data.job);
+  }catch(e){ /* offline: mantém o que já está na tela */ }
+}
+
+function init(){
+  const app = document.getElementById('app');
+  if(!TOKEN){ app.innerHTML = '<div class="empty">Link inválido: token ausente.</div>'; return; }
+  // 1) Render imediato do cache local (offline-first)
+  try{
+    const cache = localStorage.getItem(STORE_KEY);
+    if(cache) render(JSON.parse(cache));
+  }catch(e){}
+  // 2) Atualiza em segundo plano
+  atualizar();
+  // 3) Polling a cada 10s (atualiza após cada check-in)
+  setInterval(atualizar, 10000);
+}
+
+init();
+</script>
+</body>
+</html>
