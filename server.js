@@ -52,6 +52,7 @@ import * as PesquisaSvc from './pesquisa/service.js';
 import * as AutoclipsSvc from './autoclips/service.js';
 import * as YouTubeSvc from './youtube/service.js';
 import * as AnalyticsSvc from './analytics/service.js';
+import * as N8nSvc from './n8n/service.js';
 import FreelancerRoutes from './freelancer_routes.js';
 const BTC_MI_DATA_DIR = path.resolve(process.cwd(), 'btc_market/data');
 const JOGOS_DATA_DIR = path.resolve(process.cwd(), 'jogos/data');
@@ -62,6 +63,7 @@ const PESQUISA_DATA_DIR = path.resolve(process.cwd(), 'pesquisa/data');
 const AUTOCLIPS_DATA_DIR = path.resolve(process.cwd(), 'autoclips/data');
 const YOUTUBE_DATA_DIR = path.resolve(process.cwd(), 'youtube/data');
 const ANALYTICS_DATA_DIR = path.resolve(process.cwd(), 'analytics/data');
+const N8N_DATA_DIR = path.resolve(process.cwd(), 'n8n/data');
 const BTC_MI_INTERVAL_MS = Number(process.env.BTC_MI_INTERVAL_MS || 60000) || 60000;
 
 const execAsync = promisify(exec);
@@ -1163,6 +1165,19 @@ try {
 } catch (e) {
   console.warn('[ANALYTICS] init warning (ignorado, servidor principal continua):', String(e && e.message || e));
 }
+// N8N · Integração com n8n (webhooks + REST API)
+try {
+  const _n8nInit = N8nSvc.init({
+    dataDir: N8N_DATA_DIR,
+    baseUrl: process.env.N8N_BASE_URL || '',
+    apiKey: process.env.N8N_API_KEY || '',
+    allowHttp: process.env.N8N_ALLOW_HTTP === 'true' || process.env.N8N_ALLOW_HTTP === '1',
+    rateLimitPerMin: process.env.N8N_RATE_LIMIT_PER_MIN || 10,
+  });
+  console.log(`🔗 N8N: módulo iniciado · dataDir=${N8N_DATA_DIR} · configurado=${_n8nInit.configured ? 'sim' : 'não (defina N8N_BASE_URL + N8N_API_KEY)'}`);
+} catch (e) {
+  console.warn('[N8N] init warning (ignorado, servidor principal continua):', String(e && e.message || e));
+}
 const RC27_SAVE_EVERY_N_TOOL_CALLS = Math.max(1, parseInt(process.env.RC27_SAVE_EVERY_N_TOOL_CALLS || '3', 10));
 
 console.log(
@@ -2252,6 +2267,19 @@ async function toolWebRequestAskAuthorization(session, { reason, urls, estimated
   const scopeId = 'inet_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
   const reasonClean = sanitizeForInternet(reason || '');
   const urlsClean = Array.isArray(urls) ? urls.map(u => sanitizeForInternet(String(u || ''))) : [];
+  // Botão "Acessar internet": se houver pré-autorização de sessão, concede direto (sem modal).
+  if (NET_OUT_AUTH_MODE !== 'env_grant' && RC27_ALLOW_INTERNET_BY_DEFAULT !== true && _netPreAuthConsume(session)) {
+    try {
+      await OrcFs.mergePatchCentralState({
+        projectDir,
+        patch: {
+          internetAuthorization: { scopeId, reason: reasonClean, urls: urlsClean, grantedBy: 'USER_BOTAO_ACESSAR_INTERNET', grantedAtMs: Date.now(), expiresAtMs: Date.now() + 2 * 60 * 60 * 1000 },
+          internetAuthorizationPending: null,
+        }
+      });
+    } catch {}
+    return { ok: true, authorized: true, scopeId, autoGranted: true, note: 'Concedido pelo botão "Acessar internet" (próxima ação da tarefa atual).' };
+  }
   try {
     const state = await OrcFs.loadOrInitCentralState({ projectDir, session });
     state.internetAuthorizationPending = { scopeId, reason: reasonClean, urls: urlsClean, estimatedScope: estimatedScope || '', requestedAtMs: Date.now(), status: 'requested' };
@@ -2291,14 +2319,16 @@ async function toolWebRequestAskAuthorization(session, { reason, urls, estimated
     if (ws && ws.readyState === 1) {
       try { emit(ws, 'orch:internet_authorization_requested', payloadBroadcast); } catch(_) {}
     }
-    // (2) broadcast para todos wss.clients (fallback principal)
+    // (2) broadcast DIRECIONADO: SOMENTE conexões associadas a ESTA sessão (FASE 4).
+    //     A identificação é server-side (ws.sessionId definido em session:new/resume),
+    //     nunca se confia na identificação enviada pelo frontend.
     try {
-      if (typeof wss !== 'undefined' && wss && wss.clients) {
+      const __sid = session && session.id ? String(session.id) : null;
+      if (__sid && typeof wss !== 'undefined' && wss && wss.clients) {
         for (const client of wss.clients) {
           if (!client || client.readyState !== 1) continue;
           try {
-            if (client.sessionId && session.sessionId && String(client.sessionId) !== String(session.sessionId)) continue;
-            if (client.project && session.project && String(client.project) !== String(session.project)) continue;
+            if (!client.sessionId || String(client.sessionId) !== __sid) continue;
             client.send(JSON.stringify({ type: 'orch:internet_authorization_requested', data: payloadBroadcast }));
           } catch(_) {}
         }
@@ -2316,7 +2346,25 @@ async function toolWebRequestAskAuthorization(session, { reason, urls, estimated
     _uiPrompt: { showModal: true, scopeId, reason: reasonClean, urls: urlsClean, estimatedScope },
   };
 }
+// Botão "Acessar internet": pré-autorização de curta duração, consumida na(s) próxima(s)
+// ação(ões) de internet do PRÓPRIO usuário (não vira autorização permanente nem global).
+function _netPreAuthConsume(session) {
+  try {
+    const p = session && session._netPreAuth;
+    if (!p) return false;
+    if (!(p.expiresAtMs > Date.now())) { session._netPreAuth = null; return false; }
+    if (Number(p.remaining) > 0) {
+      p.remaining = Number(p.remaining) - 1;
+      if (p.remaining <= 0) session._netPreAuth = null;
+      return true;
+    }
+    session._netPreAuth = null;
+    return false;
+  } catch { return false; }
+}
 async function _rc27InternetScopeGranted(session, scope) {
+  // 1) Pré-autorização do botão "Acessar internet" (consome na próxima ação).
+  if (_netPreAuthConsume(session)) return true;
   if (!scope) return false;
   try {
     const state = await OrcFs.loadOrInitCentralState({ projectDir: projectDirOf(session), session });
@@ -2702,6 +2750,112 @@ async function toolRc28DecisionEngineStatus(session, { lastTrace }) {
   }
 }
 
+/* ==================== N8N · Tools do agente (integração com n8n) ==================== */
+
+async function toolN8nListWorkflows(session, args = {}) {
+  try {
+    if (!N8nSvc.isConfigured()) {
+      return { ok: false, error: 'n8n não está configurado. Defina N8N_BASE_URL e N8N_API_KEY no arquivo .env e reinicie o servidor.' };
+    }
+    const r = await N8nSvc.listWorkflows();
+    return { ok: true, workflows: r.workflows };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+async function toolN8nRunWorkflow(session, { workflowId, data }) {
+  try {
+    if (!N8nSvc.isConfigured()) {
+      return { ok: false, error: 'n8n não está configurado. Defina N8N_BASE_URL e N8N_API_KEY no .env.' };
+    }
+    const wfId = String(workflowId || '').trim();
+    if (!wfId) return { ok: false, error: 'workflowId é obrigatório.' };
+
+    // Limite de execuções por sessão (evita loops do agente)
+    const MAX_PER_SESSION = 20;
+    session._n8nExecCount = (session._n8nExecCount || 0) + 1;
+    if (session._n8nExecCount > MAX_PER_SESSION) {
+      return { ok: false, error: `Limite de ${MAX_PER_SESSION} execuções n8n por sessão atingido.` };
+    }
+
+    // Verifica sensibilidade do workflow (seguro = executa direto; sensível/crítico = pede autorização)
+    const wfMeta = N8nSvc.getWorkflowMeta(wfId) || {};
+    const sensitivity = wfMeta.sensitivity || 'sensitive';
+    const wfName = wfMeta.name || wfId;
+
+    // Verifica se já foi autorizado nesta sessão
+    const authKey = 'n8n_' + wfId;
+    const alreadyAuthorized = session._n8nAuthorized && session._n8nAuthorized[authKey];
+
+    if (sensitivity !== 'safe' && !alreadyAuthorized) {
+      // Emite pedido de autorização (mesmo padrão da internet)
+      const scopeId = 'n8n_' + wfId + '_' + Date.now().toString(36);
+      let dataPreview = '';
+      if (data) {
+        try {
+          const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+          dataPreview = JSON.stringify(parsed).slice(0, 300);
+        } catch { dataPreview = String(data).slice(0, 300); }
+      }
+      const payload = {
+        scopeId,
+        workflowId: wfId,
+        workflowName: wfName,
+        sensitivity,
+        reason: `Executar workflow "${wfName}" (${sensitivity})`,
+        dataPreview,
+        sessionId: session.id || null,
+        project: session.project || DEFAULT_PROJECT,
+      };
+      // Broadcast DIRECIONADO para os clientes da MESMA sessão (FASE 4 · identificação server-side)
+      try {
+        const __sidN8n = session && session.id ? String(session.id) : null;
+        if (__sidN8n && typeof wss !== 'undefined' && wss && wss.clients) {
+          for (const client of wss.clients) {
+            if (!client || client.readyState !== 1) continue;
+            try {
+              if (!client.sessionId || String(client.sessionId) !== __sidN8n) continue;
+              client.send(JSON.stringify({ type: 'n8n:authorization_requested', data: payload }));
+            } catch(_) {}
+          }
+        }
+      } catch(_) {}
+      // Fallback no objeto session
+      try { session._n8nPendingAuth = payload; } catch(_) {}
+
+      return {
+        ok: true,
+        authorized: null,
+        awaitingUser: true,
+        scopeId,
+        note: `Aguardando autorização para executar o workflow "${wfName}" (${sensitivity}). Clique em PERMITIR no modal para continuar.`,
+      };
+    }
+
+    // Executa o workflow
+    let parsedData = {};
+    if (data) {
+      try { parsedData = typeof data === 'string' ? JSON.parse(data) : data; }
+      catch { parsedData = { raw: String(data) }; }
+    }
+    const r = await N8nSvc.runWorkflow(wfId, parsedData);
+    return { ok: true, executionId: r.executionId, workflowId: wfId, note: `Workflow "${wfName}" executado. executionId=${r.executionId}` };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+async function toolN8nGetExecution(session, { executionId }) {
+  try {
+    if (!executionId) return { ok: false, error: 'executionId é obrigatório.' };
+    const r = await N8nSvc.getExecution(String(executionId));
+    return { ok: true, execution: r.execution };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
 function makeSessionTools(session, ws) {
   const notifyUser = (text) => {
     try {
@@ -2729,6 +2883,9 @@ function makeSessionTools(session, ws) {
     rollback_to_checkpoint: (a) => toolRollbackToCheckpoint(session, a),
     security_audit_and_autofix: (a) => toolSecurityAuditAndAutofix(session, a),
     decision_engine_status: (a) => toolRc28DecisionEngineStatus(session, a),
+    n8n_list_workflows: (a) => toolN8nListWorkflows(session, a),
+    n8n_run_workflow: (a) => toolN8nRunWorkflow(session, a),
+    n8n_get_execution: (a) => toolN8nGetExecution(session, a),
   };
 }
 
@@ -2929,6 +3086,39 @@ const TOOL_DECLARATIONS = [
       required: [],
     },
   },
+  // N8N · Integração com n8n (17ª, 18ª, 19ª ferramentas)
+  {
+    name: 'n8n_list_workflows',
+    description: 'Lista os workflows disponíveis na instância n8n conectada. Use para descobrir quais automações estão disponíveis antes de executar.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: 'n8n_run_workflow',
+    description: 'Executa um workflow no n8n. Passe o workflowId (use n8n_list_workflows para descobrir) e um payload de dados. Workflows sensíveis (envio de email, postagens, pagamentos) exigem autorização do usuário antes da execução.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        workflowId: { type: 'STRING', description: 'ID do workflow a executar (obtido de n8n_list_workflows).' },
+        data: { type: 'STRING', description: 'Opcional: JSON string com os dados de entrada do workflow.' },
+      },
+      required: ['workflowId'],
+    },
+  },
+  {
+    name: 'n8n_get_execution',
+    description: 'Consulta o status e resultado de uma execução de workflow no n8n. Passe o executionId retornado por n8n_run_workflow.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        executionId: { type: 'STRING', description: 'ID da execução retornado por n8n_run_workflow.' },
+      },
+      required: ['executionId'],
+    },
+  },
 ];
 
 const SYSTEM_INSTRUCTION = (opts = {}) => {
@@ -2984,6 +3174,23 @@ PROIBIDO ESTRITAMENTE neste fluxo Browser Agent:
 - ❌ chamar browser_open sem scope válido quando a configuração task_scoped requer autorização.
 - ❌ inventar backend, contextId, title ou finalUrl se a ferramenta ainda não retornou.
 
+=== N8N · Automações (execução de workflows) ===
+Você pode acionar automações no n8n quando a tarefa exigir (ex: enviar email, postar, processar dados).
+ORDEM OBRIGATÓRIA:
+1. CHAME n8n_list_workflows para descobrir quais automações estão disponíveis (id + nome).
+2. ESCOLHA o workflow correto pelo id.
+3. CHAME n8n_run_workflow com workflowId e (opcionalmente) data=JSON string com os dados de entrada.
+   - Workflows sensíveis (envio de email, postagens, pagamentos, exclusões) EXIGEM autorização do usuário.
+   - Se a ferramenta retornar { awaitingUser:true, scopeId, note }: o modal de autorização foi aberto. Informe ao usuário "Aguardando autorização para executar a automação. Clique em PERMITIR no modal para continuar ou NEGAR para cancelar." e NÃO continue.
+   - Se retornar { ok:true, executionId }: a automação foi disparada.
+4. (Opcional) CHAME n8n_get_execution com executionId para verificar o status (success/error/running) e o resultado.
+
+REGRAS DE SEGURANÇA N8N:
+- NUNCA envie chaves de API, tokens, senhas, .env ou credenciais de IA no payload (data) do workflow.
+- NUNCA execute um workflow sensível sem que a ferramenta retorne awaitingUser e o usuário autorize.
+- Se o usuário NEGAR, NÃO tente executar novamente o mesmo workflow. Continue com outras partes da tarefa que não dependem dele.
+- Se o n8n não estiver configurado, informe ao usuário e continue sem ele.
+
 PROIBIDO ESTRITAMENTE:
 - enviar chaves API, tokens, senhas, .env, dados privados ou do usuário em query/URL;
 - executar ações externas (POST/PUT/DELETE, envio de emails, webhooks, formulários);
@@ -3028,6 +3235,136 @@ ${modo}
 Diretório de trabalho atual: ${opts.projectDir || WORKSPACE_ROOT}.
 Responda em português brasileiro.`;
 };
+
+/* =========================================================
+ * FASE 1 · MEMÓRIA INTELIGENTE → PROMPT
+ * Consulta a memória estruturada (MemoriaSvc) e injeta um bloco
+ * compacto de conhecimento relevante no system prompt do agente.
+ * Determinístico (sem IA). Não substitui o histórico de conversa.
+ * =======================================================*/
+const MEM_CATEGORY_LABEL = {
+  preferencias: 'Preferências do usuário',
+  erros: 'Erros conhecidos (evitar repetir)',
+  tecnica: 'Conhecimento técnico',
+  procedimentos: 'Procedimentos',
+  projetos: 'Projetos anteriores',
+  recursos: 'Recursos',
+};
+const MEMORY_MIN_SCORE = 3;      // ignora resultados fracos/ruído
+const MEMORY_MAX_ITEMS = 6;      // limita quantidade recuperada
+const MEMORY_MAX_CHARS = 2200;   // limita tamanho total do bloco
+
+function buildMemoryContextForPrompt({ project = null, query = '', limit = MEMORY_MAX_ITEMS } = {}) {
+  let res;
+  try {
+    res = MemoriaSvc.search({ query: String(query || '').slice(0, 300), project, limit: 12 });
+  } catch { return { text: '', items: [] }; }
+  if (!res || !res.ok || !Array.isArray(res.items) || !res.items.length) return { text: '', items: [] };
+
+  const cap = Math.max(1, Math.min(Number(limit) || MEMORY_MAX_ITEMS, 10));
+  const picked = res.items
+    .filter(i => (i.score || 0) >= MEMORY_MIN_SCORE)
+    .slice(0, cap);
+  if (!picked.length) return { text: '', items: [] };
+
+  const groups = new Map();
+  for (const it of picked) {
+    const key = it.category || 'tecnica';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+
+  let out = '\n\n=== MEMÓRIA DO TIAGENTE (conhecimento de execuções anteriores) ===\n';
+  out += 'Use SOMENTE se for pertinente à tarefa atual. NÃO invente o que não estiver aqui. NÃO mencione este bloco ao usuário.\n';
+  for (const [cat, list] of groups) {
+    if (out.length > MEMORY_MAX_CHARS) break;
+    out += `\n[${MEM_CATEGORY_LABEL[cat] || cat}]\n`;
+    for (const it of list) {
+      const body = String(it.summary || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+      out += `- ${it.title}${body ? ': ' + body : ''}\n`;
+      if (out.length > MEMORY_MAX_CHARS) break;
+    }
+  }
+  out += '=== fim da memória ===\n';
+  if (out.length > MEMORY_MAX_CHARS + 200) out = out.slice(0, MEMORY_MAX_CHARS) + '\n=== fim da memória ===\n';
+
+  // Só registra uso das memórias efetivamente injetadas (alimenta a relevância futura).
+  for (const it of picked) { try { MemoriaSvc.markUsed(it.id); } catch {} }
+
+  return {
+    text: out,
+    items: picked.map(i => ({ id: i.id, title: i.title, category: i.category, kind: i.kind, score: i.score })),
+  };
+}
+
+/* =========================================================
+ * FASE 2 · APRENDIZAGEM POR EXPERIÊNCIA
+ * Registra correções/preferências do usuário e experiências de
+ * tarefas concluídas na MESMA memória estruturada (MemoriaSvc).
+ * NÃO armazena segredos (o scrub do MemoriaSvc já protege).
+ * =======================================================*/
+const LEARNING_CORRECTION_RE = /\b(n[ãa]o\s+(fa[çc]a|use|quero|gosto|prefiro|deve|precisa)|pare\s+de|est[áa]\s+errado|incorreto|corrija|corrige|em\s+vez\s+de|deveria\s+ser|o\s+correto\s+[ée]|na\s+verdade|não\s+é\s+isso)\b/i;
+const LEARNING_PREFERENCE_RE = /\b(prefiro|gosto\s+de|sempre\s+(use|fa[çc]a|responda|escreva)|quero\s+que\s+voc[êe]\s+sempre|de\s+agora\s+em\s+diante|a\s+partir\s+de\s+agora|meu\s+padr[ãa]o|nosso\s+padr[ãa]o|mantenha\s+o\s+padr[ãa]o|padronize)\b/i;
+
+/** Detecta e registra correções/preferências explícitas do usuário. Retorna o registro ou null. */
+function learnFromUserText(ws, session, text) {
+  const t = String(text || '').trim();
+  if (!t || t.length < 6 || t.length > 600) return null;
+  const isCorrection = LEARNING_CORRECTION_RE.test(t);
+  const isPreference = LEARNING_PREFERENCE_RE.test(t);
+  if (!isCorrection && !isPreference) return null;
+
+  const isPref = isPreference && !isCorrection;
+  const category = isPref ? 'preferencias' : 'erros';
+  const kind = isPref ? 'preferencia' : 'erro';
+  const title = (isPref ? 'Preferência: ' : 'Correção: ') + t.replace(/\s+/g, ' ').slice(0, 72);
+  try {
+    const res = MemoriaSvc.register({
+      category, kind, title,
+      summary: t.slice(0, 600),
+      content: t.slice(0, 2000),
+      project: (session && session.project) ? session.project : null,
+      source: { origin: 'chat', ref: (session && session.id) ? String(session.id).slice(0, 40) : null },
+      status: 'Pendente',
+    });
+    if (res && res.ok) {
+      try { emit(ws, 'brain:learned', { kind, updated: !!res.updated, record: res.record }); } catch {}
+      brainRecordEvent('learned', { kind, updated: !!res.updated, category, title: title.slice(0, 80) });
+      console.log('[MEMORIA][learn] ' + (res.updated ? 'atualizou' : 'registrou') + ' ' + category + ' · ' + title.slice(0, 60));
+      return res.record;
+    }
+  } catch (e) {
+    console.log('[MEMORIA][learn] erro (ignorado):', (e?.message || String(e)).slice(0, 140));
+  }
+  return null;
+}
+
+/** Registra o resultado de uma tarefa concluída com ação concreta (solução reutilizável). */
+function recordTaskOutcome(ws, session, { userText = '', writes = 0, finished = false } = {}) {
+  if (!finished || !(Number(writes) > 0)) return null;
+  const clean = String(userText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  const title = 'Tarefa: ' + clean.slice(0, 80);
+  try {
+    const res = MemoriaSvc.registerTask({
+      title,
+      summary: `Concluída com sucesso · ${writes} arquivo(s) escrito(s).`,
+      content: clean.slice(0, 2000),
+      project: (session && session.project) ? session.project : null,
+      task: { objective: clean.slice(0, 500), result: `${writes} arquivo(s) escrito(s)`, tests: '' },
+      source: { origin: 'execucao', ref: (session && session.id) ? String(session.id).slice(0, 40) : null },
+      status: 'Testado',
+    });
+    if (res && res.ok) {
+      try { emit(ws, 'brain:learned', { kind: 'tarefa', updated: !!res.updated, record: res.record }); } catch {}
+      brainRecordEvent('learned', { kind: 'tarefa', updated: !!res.updated, category: 'procedimentos', title: title.slice(0, 80) });
+      return res.record;
+    }
+  } catch (e) {
+    console.log('[MEMORIA][task] erro (ignorado):', (e?.message || String(e)).slice(0, 140));
+  }
+  return null;
+}
 
 const STATE_IDLE = 'idle';
 const STATE_RUNNING = 'running';
@@ -3144,7 +3481,7 @@ async function _openAICompatStream(provider, contents, system, onChunk, extra = 
           }
         }
       }
-      if (emitParts.length) { try { onChunk && onChunk({ parts: emitParts, usage, done: false, _provider: provider }); } catch {} }
+      if (emitParts.length) { try { onChunk && onChunk({ parts: emitParts, usage, done: false, _provider: provider, _model: ep.bodyModel }); } catch {} }
     }
   }
   const mergedParts = [];
@@ -3154,8 +3491,8 @@ async function _openAICompatStream(provider, contents, system, onChunk, extra = 
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = { raw: args }; } }
     mergedParts.push({ functionCall: Object.assign({}, fc.functionCall, { args }) });
   }
-  try { onChunk && onChunk({ done: true, usage, _provider: provider }); } catch {}
-  return { parts: mergedParts, usage, provider };
+  try { onChunk && onChunk({ done: true, usage, _provider: provider, _model: ep.bodyModel }); } catch {}
+  return { parts: mergedParts, usage, provider, model: ep.bodyModel };
   } catch (err) {
     if (err && typeof err === 'object' && !('_modelUsed' in err)) err._modelUsed = ep.bodyModel;
     throw err;
@@ -3230,14 +3567,15 @@ async function genAIStream(contents, system, onChunk, extra = {}) {
           combinedTextParts.push(...parts.filter(p => typeof p.text === 'string'));
           combinedFuncCallParts.push(...parts.filter(p => p.functionCall && typeof p.functionCall === 'object'));
           if (candidate.usageMetadata) usage = candidate.usageMetadata;
-          try { onChunk({ parts, usage, done: false, _provider: 'gemini' }); } catch {}
+          try { onChunk({ parts, usage, done: false, _provider: 'gemini', _model: model }); } catch {}
         }
       }
-      try { onChunk({ done: true, usage, _provider: 'gemini' }); } catch {}
+      try { onChunk({ done: true, usage, _provider: 'gemini', _model: model }); } catch {}
       return {
         parts: [...combinedTextParts, ...combinedFuncCallParts],
         usage,
         provider: 'gemini',
+        model,
       };
     } catch (err) {
       if (err && err._httpStatus == null && typeof err.message === 'string') {
@@ -3442,16 +3780,27 @@ function pickWinningToolCall(listA, listB) {
 }
 
 async function callEnsembleOrSingle(session, contents, system, onChunk, extra = {}) {
-  if (!AI_RESILIENCE_ENABLED) {
-    const wantEnsemble = typeof session.ensemble === 'boolean' ? session.ensemble : ENSEMBLE_ENABLED;
-    const enabled = wantEnsemble && ensembleIsEnabled();
-    if (!enabled) return await genAIStream(contents, system, onChunk, extra);
-    return await _callEnsembleGeminiOnly(session, contents, system, onChunk, extra);
+  let res;
+  try {
+    if (!AI_RESILIENCE_ENABLED) {
+      const wantEnsemble = typeof session.ensemble === 'boolean' ? session.ensemble : ENSEMBLE_ENABLED;
+      const enabled = wantEnsemble && ensembleIsEnabled();
+      if (!enabled) res = await genAIStream(contents, system, onChunk, extra);
+      else res = await _callEnsembleGeminiOnly(session, contents, system, onChunk, extra);
+    } else {
+      const wantEnsemble = typeof session.ensemble === 'boolean' ? session.ensemble : ENSEMBLE_ENABLED;
+      const enabled = wantEnsemble && ensembleIsEnabled();
+      const extraIn = Object.assign({}, extra, enabled ? { _forceEnsemble: true, _ensembleSession: session } : {});
+      res = await aiResilienceStreamWithFailover(contents, system, onChunk, extraIn);
+    }
+  } catch (err) {
+    // FASE 5 · métrica de falha (todos os provedores falharam / erro de rede)
+    try { brainRecordFailure(err && err._provider ? err._provider : null); } catch {}
+    throw err;
   }
-  const wantEnsemble = typeof session.ensemble === 'boolean' ? session.ensemble : ENSEMBLE_ENABLED;
-  const enabled = wantEnsemble && ensembleIsEnabled();
-  const extraIn = Object.assign({}, extra, enabled ? { _forceEnsemble: true, _ensembleSession: session } : {});
-  return await aiResilienceStreamWithFailover(contents, system, onChunk, extraIn);
+  // FASE 5 · métrica de chamada (provedor + modelo + tokens reais)
+  try { brainRecordCall(res && res.provider, (res && res.model) || (extra && extra.model) || (session && session.model), res && res.usage); } catch {}
+  return res;
 }
 
 function fileToPart(file) {
@@ -3492,6 +3841,65 @@ function emit(ws, type, data) {
 function setState(ws, session, state, extra = {}) {
   session.state = state;
   emit(ws, 'agent:state', Object.assign({ state, mode: session.mode, model: session.model, project: session.project || DEFAULT_PROJECT }, extra));
+}
+
+/* ===== FASE 5 · Métricas de IA (somente valores MEDIDOS, sem estimativas) ===== */
+const brainMetrics = {
+  startedAt: Date.now(),
+  calls: 0,
+  failures: 0,
+  tokensIn: 0,
+  tokensOut: 0,
+  lastProvider: null,
+  lastModel: null,
+  byProvider: {}, // provider -> { calls, tokensIn, tokensOut, failures }
+};
+function _brainBucket(provider) {
+  const p = String(provider || 'desconhecido').slice(0, 40);
+  if (!brainMetrics.byProvider[p]) brainMetrics.byProvider[p] = { calls: 0, tokensIn: 0, tokensOut: 0, failures: 0 };
+  return brainMetrics.byProvider[p];
+}
+function brainRecordCall(provider, model, usage) {
+  try {
+    brainMetrics.calls++;
+    const b = _brainBucket(provider);
+    b.calls++;
+    const ti = Number(usage && (usage.promptTokenCount ?? usage.prompt_tokens ?? usage.input_tokens)) || 0;
+    const to = Number(usage && (usage.candidatesTokenCount ?? usage.completion_tokens ?? usage.output_tokens)) || 0;
+    b.tokensIn += ti; b.tokensOut += to;
+    brainMetrics.tokensIn += ti; brainMetrics.tokensOut += to;
+    if (provider) brainMetrics.lastProvider = String(provider).slice(0, 40);
+    if (model) brainMetrics.lastModel = String(model).slice(0, 60);
+  } catch {}
+}
+function brainRecordFailure(provider) {
+  try { brainMetrics.failures++; if (provider) _brainBucket(provider).failures++; } catch {}
+}
+function brainMetricsSnapshot() {
+  return {
+    calls: brainMetrics.calls,
+    failures: brainMetrics.failures,
+    tokensIn: brainMetrics.tokensIn,
+    tokensOut: brainMetrics.tokensOut,
+    lastProvider: brainMetrics.lastProvider,
+    lastModel: brainMetrics.lastModel,
+    byProvider: Object.assign({}, brainMetrics.byProvider),
+    uptimeMs: Date.now() - brainMetrics.startedAt,
+  };
+}
+
+/* ===== FASE 7 · Histórico do cérebro (somente eventos MEDIDOS, ring buffer) ===== */
+const BRAIN_EVENTS_MAX = 120;
+const brainEvents = [];
+function brainRecordEvent(kind, data) {
+  try {
+    brainEvents.push({ ts: Date.now(), kind: String(kind || 'info').slice(0, 40), data: data || {} });
+    if (brainEvents.length > BRAIN_EVENTS_MAX) brainEvents.splice(0, brainEvents.length - BRAIN_EVENTS_MAX);
+  } catch {}
+}
+function brainEventsSnapshot(limit = 40) {
+  const n = Math.max(1, Math.min(Number(limit) || 40, BRAIN_EVENTS_MAX));
+  return brainEvents.slice(-n).reverse();
 }
 
 // ===== Static preview server separado POR PROJETO =====
@@ -4432,6 +4840,34 @@ async function runAgentLoopLegacyOriginal(ws, session, userParts, opts = {}) {
   const mode = session.mode || 'solo';
   const projectDir = projectDirOf(session);
   let system = SYSTEM_INSTRUCTION({ mode, projectDir, project: session.project || DEFAULT_PROJECT });
+
+  // ===== FASE 1 · MEMÓRIA INTELIGENTE → CONTEXTO =====
+  // Consulta a memória estruturada com a mensagem atual + projeto e injeta
+  // um bloco compacto no prompt, ANTES de chamar a IA. Nunca substitui o histórico.
+  let __memInjected = { text: '', items: [] };
+  try {
+    __memInjected = buildMemoryContextForPrompt({
+      project: session.project || DEFAULT_PROJECT,
+      query: userPartsText,
+      limit: MEMORY_MAX_ITEMS,
+    });
+    if (__memInjected.text) {
+      system += __memInjected.text;
+      session.__lastMemoryInjected = __memInjected.items;
+      emit(ws, 'brain:memory_injected', {
+        count: __memInjected.items.length,
+        items: __memInjected.items,
+      });
+      brainRecordEvent('memory_injected', {
+        project: session.project || DEFAULT_PROJECT,
+        count: __memInjected.items.length,
+        titles: __memInjected.items.slice(0, 6).map(i => ({ id: i.id, title: (i.title || '').slice(0, 80), category: i.category })),
+      });
+    }
+  } catch (errMem) {
+    console.log('[MEMORIA][inject] erro (ignorado):', (errMem?.message || String(errMem)).slice(0, 160));
+  }
+
   // ===== ETAPA 8 · ISOLAMENTO DE OBJETIVO =====
   //  Em modo chat puro: instrui a LLM a ignorar objetivos/arquivos/URLs de builds anteriores
   //  (PetAmigo, Clínicas, saudacao.json, URLs localtunnel, etc.) e NÃO usar tools de build.
@@ -4588,12 +5024,17 @@ ${priorizados.map((x, idx) => {
         let lastFlush = 0;
         let attempt = 0;
         let streamResult = null;
+        let runProvider = null;
+        let corrDoneEmitted = false;
+        let runModel = session.model || GOOGLE_MODEL;
         while (attempt < 2) {
           attempt++;
           const toSend = sanitizeContentsBeforeSend(contents.slice(), `corr${corrIter}_s${corrStep}_t${attempt}`);
           try {
             streamResult = await callEnsembleOrSingle(session, toSend, system, (chunk) => {
-              if (chunk.done) { if (currentText.length) emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: chunk.usage }); return; }
+              if (chunk._provider) runProvider = chunk._provider;
+              if (chunk._model) runModel = chunk._model;
+              if (chunk.done) { if (currentText.length) { corrDoneEmitted = true; emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: chunk.usage, provider: chunk._provider || runProvider, model: runModel }); } return; }
               const txtParts = (chunk.parts || []).filter(p => typeof p.text === 'string');
               for (const p of txtParts) currentText += p.text;
               if (!corrPlanEmitido) {
@@ -4601,7 +5042,7 @@ ${priorizados.map((x, idx) => {
                 if (found) { corrPlanSteps = found; corrPlanEmitido = true; emit(ws, 'agent:plan', { steps: found, mode }); emit(ws, 'agent:progress', { current: 0, total: found.length }); }
               }
               const now = Date.now();
-              if (now - lastFlush >= 20 && currentText.length) { lastFlush = now; emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: false }); }
+              if (now - lastFlush >= 20 && currentText.length) { lastFlush = now; emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: false, provider: runProvider, model: runModel }); }
             }, Object.assign({ model: session.model || GOOGLE_MODEL }, (__e8ToolsFiltered ? { toolDeclarations: __e8ToolsFiltered } : {})));
             break;
           } catch (err) {
@@ -4617,7 +5058,9 @@ ${priorizados.map((x, idx) => {
           }
         }
         if (currentText.length) {
-          emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: streamResult?.usage });
+          if (!corrDoneEmitted) {
+            emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: streamResult?.usage, provider: streamResult?.provider || runProvider, model: streamResult?.model || runModel });
+          }
           // UNIFY_CONV: persistir turno ASSISTANT textual (auto-correção)
           _unifiedTryPersistTurn(session, 'model', [{ text: currentText }], { kind: 'rc22_assistant_autofix' }).catch(()=>{});
         }
@@ -4658,7 +5101,7 @@ ${priorizados.map((x, idx) => {
           const toolFn = sTools[name];
           let result; if (!toolFn) result = { ok: false, error: `Ferramenta desconhecida: ${name}` }; else try { result = await toolFn(args); } catch (e) { result = { ok: false, error: e.message || 'erro' }; }
           emit(ws, 'tool:result', { id: toolId, name, args, pending: false, ok: result.ok, error: result.error || null, result, project: projeto });
-          if (result.ok && name === 'write_file') { writesThisPass++; __devToolWriteCount++; emit(ws, 'file:changed', { path: args.path, action: result.action, size: result.size, url: result.url, project: projeto }); }
+          if (result.ok && name === 'write_file') { writesThisPass++; __devToolWriteCount++; session._lastRunWrites = __devToolWriteCount; emit(ws, 'file:changed', { path: args.path, action: result.action, size: result.size, url: result.url, project: projeto }); }
           respParts.push({ functionResponse: { name, id: call.id, response: result } });
         }
         if (respParts.length > 0) contents.push({ role: 'user', parts: respParts });
@@ -4687,6 +5130,9 @@ ${priorizados.map((x, idx) => {
       let currentText = '';
       let lastFlush = 0;
       const FLUSH_MS = 20;
+      let runProvider = null;
+      let streamDoneEmitted = false;
+      let runModel = session.model || GOOGLE_MODEL;
 
       // RC10 FIX B: genAIStream com contents sanitizados + retry do erro 400 model-turn
       // RC14 ENSEMBLE: callEnsembleOrSingle(session, ...) usa 1 cabeça ou 2 cabeças paralelo
@@ -4696,9 +5142,12 @@ ${priorizados.map((x, idx) => {
         const toSend = sanitizeContentsBeforeSend(contents.slice(), `step${step}try${attempt}`);
         try {
           streamResult = await callEnsembleOrSingle(session, toSend, system, (chunk) => {
+            if (chunk._provider) runProvider = chunk._provider;
+            if (chunk._model) runModel = chunk._model;
             if (chunk.done) {
               if (currentText.length) {
-                emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: chunk.usage });
+                streamDoneEmitted = true;
+                emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: chunk.usage, provider: chunk._provider || runProvider, model: runModel });
               }
               return;
             }
@@ -4723,7 +5172,7 @@ ${priorizados.map((x, idx) => {
             const now = Date.now();
             if (now - lastFlush >= FLUSH_MS && currentText.length) {
               lastFlush = now;
-              emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: false });
+              emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: false, provider: runProvider, model: runModel });
             }
           }, Object.assign({ model: session.model }, (__e8ToolsFiltered ? { toolDeclarations: __e8ToolsFiltered } : {})));
           break; // sucesso
@@ -4768,7 +5217,9 @@ ${priorizados.map((x, idx) => {
       if (stoppedReason === 'api_error' || !streamResult) break;
 
       if (currentText.length) {
-        emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: streamResult?.usage });
+        if (!streamDoneEmitted) {
+          emit(ws, 'message:ai:delta', { id: msgId, text: currentText, done: true, usage: streamResult?.usage, provider: streamResult?.provider || runProvider, model: streamResult?.model || runModel });
+        }
         // UNIFY_CONV: persistir turno ASSISTANT textual (exibição p/ usuário + memória)
         _unifiedTryPersistTurn(session, 'model', [{ text: currentText }], { kind: 'rc22_assistant_step' }).catch(()=>{});
       }
@@ -4802,16 +5253,35 @@ ${priorizados.map((x, idx) => {
         // ==========================================================================
         const __awaitingInternet = session._awaitingInternetAuth === true;
         if (__awaitingInternet) {
+          const __authType = session._awaitingAuthType || 'internet';
+          const __scopeId = session._awaitingInternetAuthScopeId || null;
+          const __n8nWfId = session._awaitingN8nWorkflowId || null;
           session.pauseRequested = true;
-          setState(ws, session, STATE_PAUSED, { reason: 'awaiting_internet_auth', scopeId: session._awaitingInternetAuthScopeId || null });
+          setState(ws, session, STATE_PAUSED, { reason: __authType === 'n8n' ? 'awaiting_n8n_auth' : 'awaiting_internet_auth', scopeId: __scopeId });
           emit(ws, 'agent:progress', { current: planCompleted, total: planSteps ? planSteps.length : Math.max(planCompleted, 1) });
           await waitIfPaused(session);
           if (session.abortRequested) { stoppedReason = 'aborted'; break; }
-          // Autorização recebeu update; retomar após usuário clicar Sim/Não no modal
+          // Autorização recebeu update; retomar após usuário clicar no modal
           session._awaitingInternetAuth = false;
+          session._awaitingAuthType = null;
+          session._awaitingN8nWorkflowId = null;
           setState(ws, session, STATE_RUNNING);
           const __authDenied = session._awaitingInternetAuthDenied === true;
           session._awaitingInternetAuthDenied = false;
+          // ---- FASE 3 · ramo N8N (NÃO usa browser_open) ----
+          if (__authType === 'n8n') {
+            if (__authDenied) {
+              emit(ws, 'message:ai:delta', { id: msgId + '_n8n_denied', text: `\n\n⛔ Autorização para executar o workflow do n8n foi **negada**. Não vou executar a automação.`, done: true });
+              stoppedReason = 'n8n_auth_denied';
+              finishedClean = true;
+              break;
+            }
+            emit(ws, 'agent:step', { step: Math.min(planCompleted + 1, planSteps ? planSteps.length : MAX_STEPS), max: planSteps ? planSteps.length : MAX_STEPS, planTotal: planSteps?.length || 0, planDone: planCompleted });
+            contents.push({ role: 'user', parts: [{ text: `✅ Autorização do usuário CONCEDIDA para o workflow n8n${__n8nWfId ? ' "' + __n8nWfId + '"' : ''}. Retome AGORA chamando n8n_run_workflow com workflowId="${__n8nWfId || ''}" (a autorização já está registrada). NÃO chame web_request_ask_authorization e NÃO abra navegador.` }] });
+            session._awaitingInternetAuthScopeId = null;
+            continue;
+          }
+          // ---- Ramo INTERNET (comportamento original) ----
           if (__authDenied) {
             emit(ws, 'message:ai:delta', { id: msgId + '_denied', text: `\n\n⛔ Autorização de acesso à internet foi **negada** (você clicou em NÃO). Não vou abrir o navegador.`, done: true });
             stoppedReason = 'internet_auth_denied';
@@ -4820,7 +5290,7 @@ ${priorizados.map((x, idx) => {
           }
           // Retomado com autorização concedida → continuar passo atual, NÃO push followUp
           emit(ws, 'agent:step', { step: Math.min(planCompleted + 1, planSteps ? planSteps.length : MAX_STEPS), max: planSteps ? planSteps.length : MAX_STEPS, planTotal: planSteps?.length || 0, planDone: planCompleted });
-          contents.push({ role: 'user', parts: [{ text: `✅ Autorização de internet concedida (scopeId=${session._awaitingInternetAuthScopeId || '-'}). Continue exatamente no próximo passo do plano: agora abra o site usando browser_open(url, scope="${session._awaitingInternetAuthScopeId || ''}", timeoutMs=60000). Não chame web_request_ask_authorization novamente.` }] });
+          contents.push({ role: 'user', parts: [{ text: `✅ Autorização de internet concedida (scopeId=${__scopeId || '-'}). Continue exatamente no próximo passo do plano: agora abra o site usando browser_open(url, scope="${__scopeId || ''}", timeoutMs=60000). Não chame web_request_ask_authorization novamente.` }] });
           session._awaitingInternetAuthScopeId = null;
           continue;
         }
@@ -4845,15 +5315,32 @@ ${priorizados.map((x, idx) => {
           // REGRA 8: NÃO forçar continuação se sessão está aguardando autorização internet.
           const __awaitingInternet2 = session._awaitingInternetAuth === true;
           if (__awaitingInternet2) {
+            const __authType2 = session._awaitingAuthType || 'internet';
+            const __scopeId2 = session._awaitingInternetAuthScopeId || null;
+            const __n8nWfId2 = session._awaitingN8nWorkflowId || null;
             session.pauseRequested = true;
-            setState(ws, session, STATE_PAUSED, { reason: 'awaiting_internet_auth', scopeId: session._awaitingInternetAuthScopeId || null });
+            setState(ws, session, STATE_PAUSED, { reason: __authType2 === 'n8n' ? 'awaiting_n8n_auth' : 'awaiting_internet_auth', scopeId: __scopeId2 });
             emit(ws, 'agent:progress', { current: planCompleted, total: planSteps ? planSteps.length : Math.max(planCompleted, 1) });
             await waitIfPaused(session);
             if (session.abortRequested) { stoppedReason = 'aborted'; break; }
             session._awaitingInternetAuth = false;
+            session._awaitingAuthType = null;
+            session._awaitingN8nWorkflowId = null;
             setState(ws, session, STATE_RUNNING);
             const __authDenied2 = session._awaitingInternetAuthDenied === true;
             session._awaitingInternetAuthDenied = false;
+            if (__authType2 === 'n8n') {
+              if (__authDenied2) {
+                emit(ws, 'message:ai:delta', { id: msgId + '_n8n_denied2', text: `\n\n⛔ Autorização do workflow n8n **negada**. Não vou executar a automação.`, done: true });
+                stoppedReason = 'n8n_auth_denied';
+                finishedClean = true;
+                break;
+              }
+              emit(ws, 'agent:step', { step: Math.min(planCompleted + 1, planSteps ? planSteps.length : MAX_STEPS), max: planSteps ? planSteps.length : MAX_STEPS, planTotal: planSteps.length, planDone: planCompleted });
+              contents.push({ role: 'user', parts: [{ text: `✅ Autorização CONCEDIDA para o workflow n8n${__n8nWfId2 ? ' "' + __n8nWfId2 + '"' : ''}. Retome chamando n8n_run_workflow com workflowId="${__n8nWfId2 || ''}" (já autorizado).` }] });
+              session._awaitingInternetAuthScopeId = null;
+              continue;
+            }
             if (__authDenied2) {
               emit(ws, 'message:ai:delta', { id: msgId + '_denied2', text: `\n\n⛔ Autorização de acesso à internet foi **negada**. Não vou abrir o navegador.`, done: true });
               stoppedReason = 'internet_auth_denied';
@@ -4861,7 +5348,7 @@ ${priorizados.map((x, idx) => {
               break;
             }
             emit(ws, 'agent:step', { step: Math.min(planCompleted + 1, planSteps ? planSteps.length : MAX_STEPS), max: planSteps ? planSteps.length : MAX_STEPS, planTotal: planSteps.length, planDone: planCompleted });
-            contents.push({ role: 'user', parts: [{ text: `✅ Autorização concedida. Continue: browser_open(url, scope="${session._awaitingInternetAuthScopeId || ''}", timeoutMs=60000).` }] });
+            contents.push({ role: 'user', parts: [{ text: `✅ Autorização concedida. Continue: browser_open(url, scope="${__scopeId2 || ''}", timeoutMs=60000).` }] });
             session._awaitingInternetAuthScopeId = null;
             continue;
           }
@@ -4953,6 +5440,7 @@ ${priorizados.map((x, idx) => {
         if (result.ok && name === 'write_file') {
           emit(ws, 'file:changed', { path: args.path, action: result.action, size: result.size, url: result.url, project: session.project || DEFAULT_PROJECT });
           __devToolWriteCount++;
+          session._lastRunWrites = __devToolWriteCount;
         }
         if (result.ok && name === 'delete_file') {
           emit(ws, 'file:changed', { path: args.path, action: 'deleted', project: session.project || DEFAULT_PROJECT });
@@ -4966,14 +5454,17 @@ ${priorizados.map((x, idx) => {
         // Quando web_request_ask_authorization retorna awaitingUser:true → PAUSAR TUDO.
         // Não incrementar plano. Não continuar para próxima tool no mesmo batch.
         // ================================================================================
-        if (name === 'web_request_ask_authorization' && result && result.awaitingUser === true) {
+        if ((name === 'web_request_ask_authorization' || name === 'n8n_run_workflow') && result && result.awaitingUser === true) {
           awaitingInternetAuthNow = true;
           session._awaitingInternetAuth = true;
           session._awaitingInternetAuthScopeId = result.scopeId || null;
-          session._awaitingInternetAuthReason = result.note ? String(result.note).slice(0,400) : 'Aguardando autorização internet §8.1';
+          session._awaitingInternetAuthReason = result.note ? String(result.note).slice(0,400) : 'Aguardando autorização §8.1';
+          session._awaitingAuthType = name === 'n8n_run_workflow' ? 'n8n' : 'internet';
+          // FASE 3 · guardar o workflowId pendente para retomar o workflow CORRETO
+          session._awaitingN8nWorkflowId = name === 'n8n_run_workflow' ? String((args && args.workflowId) || result.workflowId || '') || null : null;
           try { // Não deixar crashar se o state não existir
             const pd = projectDirOf(session);
-            const stPatch = { awaitingInternetAuthorization: { scopeId: session._awaitingInternetAuthScopeId, reason: session._awaitingInternetAuthReason, startedAtMs: Date.now(), provider: 'browser_open_flow_v1' }, internetAuthorizationLastPendingScope: session._awaitingInternetAuthScopeId };
+            const stPatch = { awaitingInternetAuthorization: { scopeId: session._awaitingInternetAuthScopeId, reason: session._awaitingInternetAuthReason, startedAtMs: Date.now(), provider: name === 'n8n_run_workflow' ? 'n8n_workflow' : 'browser_open_flow_v1' }, internetAuthorizationLastPendingScope: session._awaitingInternetAuthScopeId };
             await OrcFs.mergePatchCentralState({ projectDir: pd, session, patch: stPatch });
           } catch {}
           break;
@@ -5080,6 +5571,16 @@ ${priorizados.map((x, idx) => {
     }
 
     // ========================= FINALLY — SEMPRE envia agent:done ===============
+    // FASE 2 · registrar experiência da tarefa concluída (só com ação concreta)
+    try {
+      const __writes = Number(session._lastRunWrites || 0);
+      const __finishedOk = (stoppedReason === 'finished' || finishedClean) && !__e8ChatPuro;
+      const __rec = recordTaskOutcome(ws, session, { userText: userPartsText, writes: __writes, finished: __finishedOk });
+      if (__rec) console.log('[MEMORIA][task] experiência registrada · writes=' + __writes);
+    } catch (eLearn) {
+      console.log('[MEMORIA][task] erro (ignorado):', (eLearn?.message || String(eLearn)).slice(0, 140));
+    }
+    session._lastRunWrites = 0;
     try {
       if (stoppedReason === 'finished' || finishedClean) {
         setState(ws, session, STATE_IDLE, { reason: stoppedReason || 'finished' });
@@ -5222,6 +5723,41 @@ async function runAgentLoop(ws, session, userParts) {
       try { if (mAuth[2]) payload = { ...payload, ...JSON.parse(mAuth[2]) }; } catch {}
       const projectDir = projectDirOf(session);
       await _rc28ResumeAfterInternetInput({ ws, session, projectDir, payload, authorized: payload.authorized });
+      return;
+    }
+  } catch {}
+
+  // ======================================================================
+  //  N8N: WS RESUME após clique PERMITIR/NEGAR autorização de workflow
+  //  Detecta comando N8N_WORKFLOW_AUTHORIZED / N8N_WORKFLOW_DENIED
+  //  enviado pela UI no modal de autorização n8n.
+  // ======================================================================
+  try {
+    const plainText = (Array.isArray(userParts) ? userParts : [])
+      .filter(p => p && typeof p === 'object' && typeof p.text === 'string')
+      .map(p => p.text).join('\n').trim();
+    const mN8n = plainText.match(/^(N8N_WORKFLOW_(?:AUTHORIZED|DENIED))\s+(\{.*\})?/s);
+    if (mN8n) {
+      const authorized = mN8n[1] === 'N8N_WORKFLOW_AUTHORIZED';
+      let payload = {};
+      try { if (mN8n[2]) payload = JSON.parse(mN8n[2]); } catch {}
+      const workflowId = String(payload.workflowId || '');
+      if (workflowId) {
+        if (!session._n8nAuthorized) session._n8nAuthorized = {};
+        session._n8nAuthorized['n8n_' + workflowId] = authorized;
+      }
+      session._awaitingInternetAuth = false;
+      session._awaitingInternetAuthDenied = !authorized;
+      // FASE 3 · manter o tipo 'n8n' p/ o loop retomar o workflow certo (o loop limpa depois)
+      session._awaitingAuthType = 'n8n';
+      session._awaitingN8nWorkflowId = workflowId || session._awaitingN8nWorkflowId || null;
+      try { setState(ws, session, STATE_RUNNING); } catch {}
+      // Acorda waitIfPaused no executor legado
+      if (session.pauseRequested && typeof session.pauseResolver === 'function') { try { session.pauseResolver(); } catch {} }
+      if (typeof session.resumePause === 'function') { try { session.resumePause(); } catch {} }
+      else if (session._pauseResolve) { try { session._pauseResolve(); } catch {} }
+      // Notifica o cliente
+      try { emit(ws, 'n8n:authorization_response', { workflowId, authorized, scopeId: payload.scopeId || null }); } catch {}
       return;
     }
   } catch {}
@@ -5575,7 +6111,10 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 // ==========================================================================
 
 const RC23_ENV_KEYS = Object.freeze({
-  gemini:     { envName: 'GOOGLE_API_KEY',     label: 'Google Gemini',       endpointProvider: 'gemini' },
+  // Gemini: unifica GOOGLE_API_KEY e GEMINI_API_KEY — o agente usa
+  // `process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY` (ver topo do arquivo),
+  // então o painel precisa reconhecer QUALQUER uma das duas credenciais.
+  gemini:     { envName: 'GOOGLE_API_KEY', aliases: ['GEMINI_API_KEY'], label: 'Google Gemini', endpointProvider: 'gemini' },
   cerebras:   { envName: 'CEREBRAS_API_KEY',   label: 'Cerebras Cloud',      endpointProvider: 'cerebras' },
   cloudflare: { envName: 'CLOUDFLARE_WORKERS_AI_API_KEY', label: 'Cloudflare Workers AI', endpointProvider: 'cloudflare' },
   groq:       { envName: 'GROQ_API_KEY',       label: 'Groq Cloud (Llama)',  endpointProvider: 'groq' },
@@ -5583,6 +6122,17 @@ const RC23_ENV_KEYS = Object.freeze({
   openrouter: { envName: 'OPENROUTER_API_KEY', label: 'OpenRouter / DeepSeek Free', endpointProvider: 'openrouter' },
   deepseek:   { envName: 'DEEPSEEK_API_KEY',   label: 'DeepSeek Oficial (Pago)', endpointProvider: 'deepseek' },
 });
+
+// Resolve a credencial efetiva de um provider considerando nomes alternativos (aliases).
+// Ex.: gemini pode vir de GOOGLE_API_KEY OU GEMINI_API_KEY.
+function rc23ResolveEnv(info) {
+  const names = [info.envName, ...(Array.isArray(info.aliases) ? info.aliases : [])];
+  for (const name of names) {
+    const v = String(process.env[name] || '');
+    if (v.trim().length >= 10) return { env: name, value: v };
+  }
+  return { env: info.envName, value: String(process.env[info.envName] || '') };
+}
 
 // Validação REAL ping por provider (chamada HTTP mínima para confirmar que a key responde)
 async function rc23TestKey({ provider, key, model }) {
@@ -5682,7 +6232,10 @@ async function rc23SaveEnv(keysMap) {
     const info = RC23_ENV_KEYS[provider];
     if (!info) continue;
     const v = typeof key === 'string' ? key : '';
-    toSet[info.envName] = v;
+    // Grava no nome de env que já existe (ex.: gemini pode estar em GEMINI_API_KEY)
+    // para não criar uma variável divergente/duplicada.
+    const target = rc23ResolveEnv(info).env;
+    toSet[target] = v;
   }
 
   // 2. Atualiza in-place linhas que já existem (preserva comentários acima e ordem)
@@ -5782,16 +6335,33 @@ app.post('/api/config/save', async (req, res) => {
   }
 });
 
-// GET /api/config/status: retornar só quais providers TEM chave configurada (prefixo 5 chars + 2 last, sem expor a chave)
+// GET /api/config/status: estado padronizado de cada provider (sem expor a chave, só prefixo)
+// Estados padronizados:
+//   operacional            = key presente e requisitos completos (teste de conexão via /api/config/test-key)
+//   configuracao_pendente  = key presente, mas falta requisito (ex.: Cloudflare sem ACCOUNT_ID)
+//   credencial_ausente     = nenhuma credencial configurada
+//   nao_testado            = key presente e requisitos ok, conexão ainda não confirmada
 app.get('/api/config/status', (req, res) => {
   const out = {};
   for (const [provider, info] of Object.entries(RC23_ENV_KEYS)) {
-    const key = String(process.env[info.envName] || '');
+    const found = rc23ResolveEnv(info);
+    const key = found.value.trim();
+    const configured = key.length >= 10;
+    // Cloudflare Workers AI exige TAMBÉM o Account ID (mesmo com a key presente)
+    const extraMissing = (provider === 'cloudflare')
+      ? (String(CLOUDFLARE_ACCOUNT_ID || '').trim().length < 8)
+      : false;
+    const state = !configured ? 'credencial_ausente'
+      : (extraMissing ? 'configuracao_pendente' : 'nao_testado');
     out[provider] = {
       env: info.envName,
+      aliases: info.aliases || [],
+      resolvedEnv: found.env,
       label: info.label,
-      configured: Boolean(key && key.trim().length >= 10),
-      keyPrefix: key && key.trim().length >= 2 ? (key.trim().slice(0,5) + '…' + key.trim().slice(-2)) : null,
+      configured,
+      extraMissing,
+      state,
+      keyPrefix: key.length >= 2 ? (key.slice(0,5) + '…' + key.slice(-2)) : null,
     };
   }
   res.json({ ok: true, providers: out, envFile: ENV_FILE_PATH });
@@ -7452,6 +8022,8 @@ wss.on('connection', (ws) => {
       const sess = getSession(sessionId);
       sess.project = initialProject;
       lastRequestedProject = initialProject;
+      // FASE 4 · associar a conexão WS à sessão/projeto (para broadcast direcionado)
+      ws.sessionId = sessionId; ws.project = sess.project;
       // UNIFY_CONV: tenta restaurar conversation_memory.jsonl do projeto para a sessão nova
       await _unifiedMaybeRestoreSessionContents(sess, { force: false });
       emit(ws, 'session:ready', { id: sessionId, project: sess.project, convRestored: !!sess.__convRestoredFromDisk || false });
@@ -7478,6 +8050,8 @@ wss.on('connection', (ws) => {
       if (initialProject) sess.project = initialProject;
       if (!sess.project) sess.project = DEFAULT_PROJECT;
       lastRequestedProject = sess.project;
+      // FASE 4 · associar a conexão WS à sessão/projeto
+      ws.sessionId = sessionId; ws.project = sess.project;
       // UNIFY_CONV: se sessão NÃO existia antes (reiniciou?), restaurar conversation_memory do projeto
       if (!existingOk || !Array.isArray(sess.contents) || sess.contents.length === 0) {
         await _unifiedMaybeRestoreSessionContents(sess, { force: !existingOk });
@@ -7504,6 +8078,7 @@ wss.on('connection', (ws) => {
       const finalName = await ensureProject(name);
       session.project = finalName;
       session.lastActive = Date.now();
+      ws.project = finalName; // FASE 4 · manter projeto da conexão em sincronia
       // UNIFY_CONV: ao trocar projeto, tenta restaurar conversation_memory se sessão vazia
       await _unifiedMaybeRestoreSessionContents(session, { force: false });
       const prevInfo = await startProjectPreviewServer(finalName);
@@ -7530,6 +8105,7 @@ wss.on('connection', (ws) => {
       await fs.writeFile(marker, `# ${finalName}\nCriado em ${new Date().toISOString()}\n`, 'utf8').catch(() => {});
       session.project = finalName;
       session.lastActive = Date.now();
+      ws.project = finalName; // FASE 4 · manter projeto da conexão em sincronia
       const prevInfo = await startProjectPreviewServer(finalName);
       const projects = await listProjects();
       setState(ws, session, session.state);
@@ -7557,6 +8133,17 @@ wss.on('connection', (ws) => {
       session.lastActive = Date.now();
       setState(ws, session, session.state);
       emit(ws, 'ensemble:toggled', { enabled: session.ensemble, ensembleAvailable: ensembleIsEnabled(), ensembleMode: ENSEMBLE_MODE, modelA: FREE_MODEL_A, modelB: FREE_MODEL_B });
+      return;
+    }
+
+    // Botão "Acessar internet": libera o acesso à internet para a PRÓXIMA ação/tarefa
+    // da sessão atual (pré-autorização de curta duração, consumida em uma ação de internet).
+    if (msg.type === 'internet:grant') {
+      const N_MIN = Number(msg.minutes) > 0 ? Number(msg.minutes) : 10;
+      const expiresAtMs = Date.now() + N_MIN * 60 * 1000;
+      session._netPreAuth = { remaining: 1, grantedAtMs: Date.now(), expiresAtMs };
+      session.lastActive = Date.now();
+      emit(ws, 'internet:grant_ack', { ok: true, remaining: 1, expiresInMs: N_MIN * 60 * 1000, expiresAtMs });
       return;
     }
 
@@ -7612,6 +8199,8 @@ wss.on('connection', (ws) => {
       if (userParts.length === 0) return;
       console.log('[WS chat:send] session=' + String(sessionId).slice(0, 8) + ' | session.project=' + (session.project || '') + ' | prompt=' + String(msg.text || '').slice(0, 60).replace(/\s+/g, ' '));
       session.lastActive = Date.now();
+      // FASE 2 · aprendizagem: registrar correção/preferência explícita do usuário
+      try { learnFromUserText(ws, session, msg.text); } catch {}
       runAgentLoop(ws, session, userParts).catch(err => {
         emit(ws, 'error', { message: err.message || 'Erro interno' });
       });
@@ -8046,6 +8635,45 @@ app.delete('/api/memoria/record/:id', _MEM_JSON, _mem(async (req) => MemoriaSvc.
 app.get('/api/memoria/backup', _JG_NO_CACHE, _mem(async (req) => MemoriaSvc.backup(_memOwner(req))));
 app.post('/api/memoria/restore', _MEM_JSON, _mem(async (req) => MemoriaSvc.restore(req.body || {}, _memOwner(req))));
 
+/* =============== FASE 7 · CÉREBRO DO TIAGENTE · painel agregado (somente dados MEDIDOS) =============== */
+app.get('/api/brain/status', _JG_NO_CACHE, async (req, res) => {
+  try {
+    const limit = Number(req.query?.events || 40);
+    const metrics = brainMetricsSnapshot();
+    let mem = { ok: false };
+    try { mem = MemoriaSvc.status(); } catch {}
+    // Provedores utilizáveis (medido pelas chaves/config presentes, sem expor segredos)
+    const provOrder = AI_PROVIDER_ORDER_RAW.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    let providers = [];
+    try { providers = provOrder.map(p => ({ provider: p, usable: providerIsUsable(p) })); } catch {}
+    res.json({
+      ok: true,
+      metrics,
+      memory: {
+        ok: !!mem.ok, total: mem.total || 0, counts: mem.counts || {},
+        categories: Array.isArray(mem.categories) ? mem.categories.map(c => ({ key: c.key, label: c.label, enabled: c.enabled })) : [],
+      },
+      events: brainEventsSnapshot(limit),
+      provider: {
+        last: metrics.lastProvider || null,
+        lastModel: metrics.lastModel || null,
+        order: provOrder.slice(),
+        usable: providers.filter(p => p.usable).map(p => p.provider),
+      },
+      tools: {
+        internetEnabled: NET_OUT_ENABLED,
+        internetAuthMode: NET_OUT_AUTH_MODE,
+        webSearch: NET_OUT_TOOL_WEB_SEARCH,
+        webFetch: NET_OUT_TOOL_WEB_FETCH,
+        n8nConfigured: !!(process.env.N8N_BASE_URL && process.env.N8N_API_KEY),
+      },
+      ts: Date.now(),
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: 'Não foi possível ler o estado do cérebro agora.' });
+  }
+});
+
 /* =============== GAME STUDIO 2D · Criação/edição/teste/prévia de jogos (módulo isolado) =============== */
 const _GS_JSON = express.json({ limit: '6mb' });
 const _gsOwner = (req) => String((req.query && req.query.owner) || (req.body && req.body.owner) || '');
@@ -8316,6 +8944,43 @@ app.get('/api/analytics/queue', _JG_NO_CACHE, _an(async (req) => AnalyticsSvc.qu
 app.get('/api/analytics/metrics', _JG_NO_CACHE, _an(async (req) => AnalyticsSvc.metrics(_ytOwner(req), { refresh: false })));
 app.post('/api/analytics/metrics/refresh', _YT_JSON, _an(async (req) => AnalyticsSvc.metrics(_ytOwner(req), { refresh: true })));
 app.get('/api/analytics/recommendations', _JG_NO_CACHE, _an(async (req) => AnalyticsSvc.recommendations(_ytOwner(req))));
+
+/* =============== N8N · Integração com n8n (webhooks + REST API) =============== */
+const _N8N_JSON = express.json({ limit: '2mb' });
+const _n8n = (fn) => async (req, res) => {
+  try {
+    const out = await fn(req);
+    if (out && out.ok === false && out.reason) {
+      const code = out.code === 'RATE_LIMIT' ? 429 : 400;
+      return res.status(code).json(out);
+    }
+    res.json(out);
+  } catch (e) {
+    console.error('[N8N] erro:', String(e && e.message || e));
+    res.status(500).json({ ok: false, reason: 'Não foi possível concluir a operação agora.' });
+  }
+};
+
+app.get('/api/n8n/status', _JG_NO_CACHE, _n8n(async () => N8nSvc.status()));
+app.get('/api/n8n/health', _JG_NO_CACHE, _n8n(async () => N8nSvc.healthCheck()));
+app.get('/api/n8n/config', _JG_NO_CACHE, _n8n(async () => ({ ok: true, config: N8nSvc.getConfig() })));
+app.put('/api/n8n/config', _N8N_JSON, _n8n(async (req) => N8nSvc.saveConfig(req.body || {})));
+app.get('/api/n8n/workflows', _JG_NO_CACHE, _n8n(async () => N8nSvc.listWorkflows()));
+app.get('/api/n8n/workflows/:id/meta', _JG_NO_CACHE, _n8n(async (req) => ({ ok: true, workflow: N8nSvc.getWorkflowMeta(req.params.id) })));
+app.put('/api/n8n/workflows/:id/meta', _N8N_JSON, _n8n(async (req) => N8nSvc.updateWorkflowMeta(req.params.id, req.body || {})));
+app.post('/api/n8n/workflows/:id/run', _N8N_JSON, _n8n(async (req) => N8nSvc.runWorkflow(req.params.id, (req.body || {}).data || {}, { timeoutMs: (req.body || {}).timeoutMs })));
+app.get('/api/n8n/executions', _JG_NO_CACHE, _n8n(async (req) => N8nSvc.listExecutions({
+  workflowId: req.query.workflowId || null,
+  status: req.query.status || null,
+  limit: Number(req.query.limit || 20),
+})));
+app.get('/api/n8n/executions/recent', _JG_NO_CACHE, _n8n(async (req) => ({ ok: true, executions: N8nSvc.listRecentExecutions(Number(req.query.limit || 20)) })));
+app.get('/api/n8n/executions/:id', _JG_NO_CACHE, _n8n(async (req) => N8nSvc.getExecution(req.params.id)));
+app.post('/api/n8n/executions/:id/poll', _N8N_JSON, _n8n(async (req) => N8nSvc.pollExecution(req.params.id, {
+  intervalMs: (req.body || {}).intervalMs || 3000,
+  maxMs: (req.body || {}).maxMs || 300000,
+})));
+app.post('/api/n8n/executions/:id/stop', _N8N_JSON, _n8n(async (req) => { N8nSvc.stopPolling(req.params.id); return { ok: true }; }));
 
 /* =============== CURRÍCULOS · Módulo inteligente de currículos (módulo isolado) =============== */
 const _CV_JSON = express.json({ limit: '12mb' });

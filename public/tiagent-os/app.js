@@ -23,6 +23,7 @@
     { id: "autoclips", name: "AutoClips" },
     { id: "youtube", name: "YouTube" },
     { id: "historico", name: "Histórico" },
+    { id: "n8n", name: "N8N" },
     { id: "btc", name: "BTC Market" },
     { id: "quantfury", name: "Quantfury" },
     { id: "freelance", name: "Freelancer" }
@@ -39,6 +40,7 @@
     autoclips: "AutoClips",
     youtube: "YouTube",
     historico: "Histórico",
+    n8n: "N8N",
     btc: "BTC Market",
     quantfury: "Quantfury"
   };
@@ -47,7 +49,7 @@
     { id: "inteligencia", name: "Inteligência", apps: ["agent", "memoria", "pesquisa", "curriculos"] },
     { id: "criacao", name: "Criação", apps: ["autoclips", "gamestudio", "jogos", "tigrinho", "studio", "gallery"] },
     { id: "desenvolvimento", name: "Desenvolvimento", apps: ["projetos", "browser", "files", "terminal"] },
-    { id: "gerenciamento", name: "Gerenciamento", apps: ["launcher", "settings", "calculator", "email", "youtube", "historico", "btc", "quantfury", "freelance"] }
+    { id: "gerenciamento", name: "Gerenciamento", apps: ["launcher", "settings", "calculator", "email", "youtube", "historico", "n8n", "btc", "quantfury", "freelance"] }
   ];
   // Papéis de parede prontos (aparência de SO) — usados em Configurações.
   var WALLPAPER_PRESETS = [
@@ -64,7 +66,7 @@
     accent: "violet",
     wallpaper: "",
     labels: {},
-    order: ["launcher", "projetos", "browser", "studio", "files", "email", "terminal", "agent", "settings", "gallery", "calculator", "gamestudio", "autoclips", "youtube", "historico", "jogos", "tigrinho", "curriculos", "memoria", "pesquisa", "btc", "quantfury", "freelance"],
+    order: ["launcher", "projetos", "browser", "studio", "files", "email", "terminal", "agent", "settings", "gallery", "calculator", "gamestudio", "autoclips", "youtube", "historico", "n8n", "jogos", "tigrinho", "curriculos", "memoria", "pesquisa", "btc", "quantfury", "freelance"],
     // Ícones exibidos na área de trabalho (conjunto enxuto; o restante fica na central de aplicativos).
     desktop: ["agent", "browser", "projetos", "studio", "gamestudio", "files", "settings", "freelance"],
     dock: ["launcher", "projetos", "browser", "studio", "files", "email", "agent", "settings", "calculator", "gallery", "terminal"],
@@ -181,6 +183,7 @@
       autoclips: '<rect width="64" height="64" rx="14" fill="#a21caf"/><rect x="12" y="18" width="30" height="28" rx="6" fill="#faf5ff"/><rect x="17" y="23" width="9" height="18" rx="2" fill="#c026d3"/><path d="M26 27l11 5-11 5z" fill="#7e22ce"/><path d="M46 24l8-4v24l-8-4z" fill="#f0abfc"/>',
       youtube: '<rect width="64" height="64" rx="14" fill="#dc2626"/><rect x="9" y="17" width="46" height="30" rx="9" fill="#fff"/><path d="M27 25l14 7-14 7z" fill="#dc2626"/>',
       historico: '<rect width="64" height="64" rx="14" fill="#0369a1"/><g fill="none" stroke="#e0f2fe" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 32a12 12 0 1 0 4-9"/><path d="M20 18v6h6"/><path d="M32 25v8l6 4"/></g>',
+      n8n: '<rect width="64" height="64" rx="14" fill="#ea580c"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M14 22h36M14 32h24M14 42h18"/><circle cx="46" cy="42" r="7" fill="#fff" stroke="#ea580c" stroke-width="3"/></g>',
       btc: '<circle cx="32" cy="32" r="25" fill="#f7931a"/><g fill="none" stroke="#fff" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"><path d="M27 16h7a7 7 0 0 1 0 14h-7zM27 30h9a7 7 0 0 1 0 14h-9z"/><path d="M23 16h4M23 44h4M30 12v6M30 42v6"/></g>',
       quantfury: '<rect width="64" height="64" rx="14" fill="#0b1220"/><path d="M14 44l11-13 10 6 15-19" fill="none" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="18" r="4.5" fill="#34d399"/>',
       freelance: '<rect width="64" height="64" rx="14" fill="#6d28d9"/><rect x="14" y="13" width="36" height="41" rx="6" fill="#f5f3ff"/><rect x="24" y="9" width="16" height="9" rx="3" fill="#c4b5fd"/><path d="M21 27h22M21 35h22M21 43h13" stroke="#7c3aed" stroke-width="3" stroke-linecap="round"/>',

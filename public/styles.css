@@ -1685,6 +1685,7 @@ body.ti-keyboard-up .trae-chat-form {
 #editor-panels[data-active="autoclips"] [data-editor-panel="autoclips"] { display: flex; }
 #editor-panels[data-active="youtube"] [data-editor-panel="youtube"] { display: flex; }
 #editor-panels[data-active="historico"] [data-editor-panel="historico"] { display: flex; }
+#editor-panels[data-active="n8n"] [data-editor-panel="n8n"] { display: flex; }
 
 /* ---------- Editor Tabs (VSCode / TiAi style) ---------- */
 .editor-tab {

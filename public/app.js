@@ -110,6 +110,15 @@ const els = {
   rc27HumanBtnOk: $('#rc27-human-ok'),
   rc27AuthCurrentScopeId: null,
 
+  // N8N · Modal de autorização de automação
+  n8nAuthModal: $('#n8n-auth-modal'),
+  n8nAuthWorkflow: $('#n8n-auth-workflow'),
+  n8nAuthSensitivity: $('#n8n-auth-sensitivity'),
+  n8nAuthData: $('#n8n-auth-data'),
+  n8nAuthScope: $('#n8n-auth-scope'),
+  n8nAuthYes: $('#n8n-auth-yes'),
+  n8nAuthNo: $('#n8n-auth-no'),
+
   // Project Mode (TRAE style seletor de pasta)
   projectBtn: $('#project-btn'),
   projectName: $('#project-name'),
@@ -217,6 +226,8 @@ const els = {
   traeChatForm: $('#trae-chat-form'),
   traeMessageInput: $('#trae-message-input'),
   traeAddBtn: $('#trae-add-btn'),
+  traeNetBtn: $('#trae-net-btn'),
+  traeNetBtnLabel: $('#trae-net-btn-label'),
   traeAutoSelect: $('#trae-auto-select'),
   traePlayBtn: $('#trae-play-btn'),
   // Workdir short header
@@ -946,6 +957,8 @@ let _kaTimer = null;
 let _backoff = 2000;
 
 function connectWS() {
+  // FASE 6 · evita conexões WebSocket duplicadas (guarda de idempotência)
+  if (state.ws && (state.ws.readyState === WebSocket.CONNECTING || state.ws.readyState === WebSocket.OPEN)) return;
   setStatus('pending', 'Conectando…', 'Abrindo conexão');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -1042,6 +1055,9 @@ function handleWS(msg) {
         }).catch(() => {}))
         .then(() => refreshFileTree().catch(() => {}))
         .then(() => {
+          // FASE 6 · em modo embutido (TIAgente OS) NÃO auto-abre o preview:
+          // o painel do módulo pedido pela URL (?tab=) deve permanecer visível.
+          if (document.documentElement.classList.contains('os-embed')) return;
           const idx = findIndexHtml(state.currentTree);
           if (idx) {
             switchTab('preview');
@@ -1078,6 +1094,14 @@ function handleWS(msg) {
       if (typeof msg.data.modelB === 'string') state.ensembleModelB = msg.data.modelB;
       applyModeUI();
       saveState();
+      break;
+    case 'internet:grant_ack':
+      // Botão "Acessar internet": confirmação do servidor (pré-autorização da próxima ação).
+      if (msg.data && msg.data.ok) {
+        __setNetBtnGranted();
+      } else {
+        toast('Não foi possível liberar a internet.', 'err');
+      }
       break;
     case 'ensemble:toggled':
       // RC14 ENSEMBLE GRATUITO: confirmação servidor (source of truth)
@@ -1548,7 +1572,7 @@ function handleWS(msg) {
         }
         if (els.rc27Stepper && els.rc27Stepper.classList.contains('hidden')) els.rc27Stepper.classList.remove('hidden');
         // Atualiza step atual + status
-        const curPhase = (d.phase || 'ANALYSIS');
+        const curPhase = (d.phase || d.fase || 'ANALYSIS');
         const status = d.status || 'active';
         const label = d.label || null;
         const summary = d.summary || null;
@@ -1630,6 +1654,48 @@ function handleWS(msg) {
       break;
     }
     /* ===== END RC27 ===== */
+    /* ===== 🔗 N8N · Autorização de automações ===== */
+    case 'n8n:authorization_requested': {
+      const d = msg.data || {};
+      try {
+        if (typeof window.__n8nShowAuthModal === 'function') {
+          window.__n8nShowAuthModal(d);
+        }
+        toast('🔗 n8n · autorização necessária para executar workflow', 'warn');
+      } catch (e) { console.debug('[N8N UI] auth_requested error', e); }
+      break;
+    }
+    case 'n8n:authorization_response': {
+      const d = msg.data || {};
+      try {
+        if (typeof window.__n8nHideAuthModal === 'function') {
+          window.__n8nHideAuthModal();
+        }
+        if (d.authorized) {
+          toast('✅ n8n · workflow autorizado', 'ok');
+        } else {
+          toast('⛔ n8n · workflow negado', 'err');
+        }
+      } catch (e) { console.debug('[N8N UI] auth_response error', e); }
+      break;
+    }
+    /* ===== END N8N ===== */
+    /* ===== FASE 7 · CÉREBRO DO TIAGENTE ===== */
+    case 'brain:memory_injected':
+    case 'brain:learned': {
+      try {
+        if (typeof window.__brainOnEvent === 'function') window.__brainOnEvent(msg);
+        const d = msg.data || {};
+        if (msg.type === 'brain:memory_injected' && d.count) {
+          toast(`🧠 Memória · ${d.count} conhecimento(s) recuperado(s)`, 'ok');
+        } else if (msg.type === 'brain:learned') {
+          const k = d.kind === 'tarefa' ? 'tarefa registrada' : (d.kind === 'preferencia' ? 'preferência aprendida' : 'correção registrada');
+          toast(`🎓 Aprendizado · ${k}`, 'ok');
+        }
+      } catch (_) {}
+      break;
+    }
+    /* ===== END CÉREBRO ===== */
     /* ===== END RC24 ===== */
     /* ===== ₿ BTC MARKET INTELLIGENCE ===== */
     case 'btc:update': {
@@ -1843,7 +1909,7 @@ function switchEditorPanel(name) {
     els.app?.classList.add('right-open');
     try { els.agentInput?.focus(); } catch {}
   }
-  const allowed = ['code','preview','console','terminal','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico'];
+  const allowed = ['code','preview','console','terminal','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico','n8n','brain'];
   if (allowed.includes(activeKey) || n.startsWith('code:')) {
     if (previousActive === 'jogos' && activeKey !== 'jogos') {
       if (typeof window.__jogosOnTabClose === 'function') try { window.__jogosOnTabClose(); } catch(_) {}
@@ -1871,6 +1937,12 @@ function switchEditorPanel(name) {
     }
     if (previousActive === 'historico' && activeKey !== 'historico') {
       if (typeof window.__historicoOnTabClose === 'function') try { window.__historicoOnTabClose(); } catch(_) {}
+    }
+    if (previousActive === 'n8n' && activeKey !== 'n8n') {
+      if (typeof window.__n8nOnTabClose === 'function') try { window.__n8nOnTabClose(); } catch(_) {}
+    }
+    if (previousActive === 'brain' && activeKey !== 'brain') {
+      if (typeof window.__brainOnTabClose === 'function') try { window.__brainOnTabClose(); } catch(_) {}
     }
     if (els.editorPanels) els.editorPanels.dataset.active = activeKey;
     if (activeKey === 'btc') _btcLoadStatusIfMissing();
@@ -1900,6 +1972,12 @@ function switchEditorPanel(name) {
     }
     if (activeKey === 'historico') {
       if (typeof window.__historicoOnTabOpen === 'function') try { window.__historicoOnTabOpen(); } catch(_) {}
+    }
+    if (activeKey === 'n8n') {
+      if (typeof window.__n8nOnTabOpen === 'function') try { window.__n8nOnTabOpen(); } catch(_) {}
+    }
+    if (activeKey === 'brain') {
+      if (typeof window.__brainOnTabOpen === 'function') try { window.__brainOnTabOpen(); } catch(_) {}
     }
     if (activeKey === 'quantfury') {
       if (typeof window.__editorTabHandler === 'function') try { window.__editorTabHandler('quantfury'); } catch(_) {}
@@ -2356,7 +2434,7 @@ function addAIMessage(data, replace = false) {
 
 function updateAIMessageDelta(data) {
   hideWelcome();
-  const { id, text, done, usage } = data;
+  const { id, text, done, usage, provider, model } = data;
 
   if (usage) {
     const tt = (usage.totalTokenCount || 0);
@@ -2385,6 +2463,20 @@ function updateAIMessageDelta(data) {
     bubble.appendChild(md);
     col.appendChild(bubble);
     state.currentAiMsgEl = bubble;
+  }
+  // FASE 5 · mostra qual IA respondeu (provedor/modelo medidos no backend)
+  if (provider) {
+    const col = bubble.parentElement;
+    if (col) {
+      let badge = col.querySelector('[data-role="ai-provider-badge"]');
+      if (!badge) {
+        badge = document.createElement('div');
+        badge.dataset.role = 'ai-provider-badge';
+        badge.className = 'text-[11px] text-slate-400 mb-1';
+        col.insertBefore(badge, col.firstChild);
+      }
+      badge.textContent = '⚡ ' + provider + (model ? ' · ' + model : '');
+    }
   }
   const md = bubble.querySelector('.md-content-render');
   if (md) {
@@ -3612,7 +3704,7 @@ if (els.lightboxClose && !els.lightboxClose.__lb2att) {
     else if (!t.dataset.codeFile) t.classList.remove('active');
   });
   // Listeners das 4 abas fixas (Chat removido do centro — foi pro painel direito TiAi)
-  const specials = ['preview','console','terminal','code','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico'];
+  const specials = ['preview','console','terminal','code','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico','n8n','brain'];
   specials.forEach(key => {
     const tab = els.editorTabs?.querySelector(`[data-editor-tab="${key}"]`);
     if (tab && !tab.__attSp) {
@@ -3646,7 +3738,7 @@ if (els.lightboxClose && !els.lightboxClose.__lb2att) {
 /* switchTab LEGADA (rotas antigas chamam switchTab('preview')) — redireciona para switchEditorPanel moderno */
 const _origSwitchTab = switchTab;
 switchTab = function(name) {
-  if (['preview','console','terminal','chat','code','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico'].includes(String(name))) {
+  if (['preview','console','terminal','chat','code','ia-config','btc','quantfury','jogos','tigrinho','curriculos','memoria','gamestudio','pesquisa','autoclips','youtube','historico','n8n','brain'].includes(String(name))) {
     switchEditorPanel(String(name));
   } else if (_origSwitchTab) {
     return _origSwitchTab(name);
@@ -3770,6 +3862,30 @@ if (els.traeMessageInput && !els.traeMessageInput.__att) {
 if (els.traeAddBtn && !els.traeAddBtn.__att) {
   els.traeAddBtn.addEventListener('click', () => els.fileInput?.click());
   els.traeAddBtn.__att = true;
+}
+/* TRAE "Acessar internet" -> libera o acesso à internet para a PRÓXIMA ação/tarefa */
+let __netBtnResetT = null;
+function __setNetBtnGranted() {
+  if (!els.traeNetBtn) return;
+  els.traeNetBtn.classList.add('text-emerald-300', 'bg-emerald-500/10', 'border-emerald-500/40');
+  els.traeNetBtn.classList.remove('text-sky-300', 'bg-sky-500/10', 'border-sky-500/30');
+  if (els.traeNetBtnLabel) els.traeNetBtnLabel.textContent = 'Internet liberada';
+  clearTimeout(__netBtnResetT);
+  __netBtnResetT = setTimeout(() => {
+    if (!els.traeNetBtn) return;
+    els.traeNetBtn.classList.remove('text-emerald-300', 'bg-emerald-500/10', 'border-emerald-500/40');
+    els.traeNetBtn.classList.add('text-sky-300', 'bg-sky-500/10', 'border-sky-500/30');
+    if (els.traeNetBtnLabel) els.traeNetBtnLabel.textContent = 'Acessar internet';
+  }, 4000);
+}
+if (els.traeNetBtn && !els.traeNetBtn.__att) {
+  els.traeNetBtn.addEventListener('click', () => {
+    if (!state.ws || state.ws.readyState !== 1) { toast('Sem conexão com o agente.', 'err'); return; }
+    sendWS({ type: 'internet:grant' });
+    __setNetBtnGranted();
+    toast('Internet liberada para a próxima ação.', 'ok');
+  });
+  els.traeNetBtn.__att = true;
 }
 /* TRAE Auto/Solo/Interactive sync com o toggle da esquerda */
 if (els.traeAutoSelect && !els.traeAutoSelect.__att) {
@@ -4096,7 +4212,17 @@ function initRC19Mobile() {
 
   // ========== Estado local (NÃO expõe as chaves no state global só aqui por closure)
   const LOCAL = {};
-  PROVIDERS.forEach(p => { LOCAL[p.id] = { key: '', status: 'idle', error: '', latencyMs: 0, keyPrefix: null, configured: false }; });
+  PROVIDERS.forEach(p => { LOCAL[p.id] = { key: '', status: 'idle', error: '', latencyMs: 0, keyPrefix: null, configured: false, serverState: null, extraMissing: false, resolvedEnv: null, aliases: [] }; });
+
+  // Rótulo do estado quando o provider ainda não foi testado nesta sessão.
+  // Usa os estados padronizados devolvidos pelo servidor (/api/config/status).
+  function iacIdleLabel(st) {
+    if (st.serverState === 'configuracao_pendente') return st.extraMissing ? 'Configuração pendente · falta Account ID' : 'Configuração pendente';
+    if (st.serverState === 'credencial_ausente') return 'Credencial ausente';
+    if (st.serverState === 'operacional') return 'Operacional';
+    if (st.configured) return 'Configurada · não testada';
+    return 'Não configurada';
+  }
 
   // ========== Render
   function render() {
@@ -4105,7 +4231,7 @@ function initRC19Mobile() {
       const st = LOCAL[p.id];
       const c = COLOR_MAP[p.color] || COLOR_MAP.brand;
       const statusMap = {
-        idle:         { cls: 'bg-white/5 border-white/10 text-slate-500', label: (st.configured ? 'Configurada · não testada' : 'Não configurada'), icon: '◯' },
+        idle:         { cls: 'bg-white/5 border-white/10 text-slate-500', label: iacIdleLabel(st), icon: '◯' },
         testing:      { cls: 'bg-amber-500/10 border-amber-400/30 text-amber-300', label: 'Testando conexão…', icon: '⏳' },
         connected:    { cls: 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300', label: `Conectada · ${st.latencyMs ? st.latencyMs + 'ms' : 'ping ok'}`, icon: '✓' },
         invalid_key:  { cls: 'bg-red-500/10 border-red-400/30 text-red-300', label: 'Chave inválida (401/403)', icon: '✕' },
@@ -4127,7 +4253,7 @@ function initRC19Mobile() {
                 <div class="text-white font-semibold text-[12.5px] leading-tight">${p.name}</div>
                 <span class="text-[9.5px] px-1.5 py-0.5 rounded-md bg-white/5 border border-white/10 text-slate-400 uppercase tracking-wide">${p.tag}</span>
               </div>
-              <div class="text-[10.5px] text-slate-500 font-mono mt-0.5">${p.env}</div>
+              <div class="text-[10.5px] text-slate-500 font-mono mt-0.5">${escapeHtml(st.resolvedEnv || p.env)}${(st.resolvedEnv && st.resolvedEnv !== p.env) ? ` <span class="text-slate-600">≡ ${escapeHtml(p.env)}</span>` : ''}</div>
             </div>
           </div>
           <div class="shrink-0 flex items-center gap-1.5 px-2 h-6 rounded-full border ${status.cls} text-[10.5px] font-semibold">
@@ -4240,6 +4366,10 @@ function initRC19Mobile() {
           if (!LOCAL[id]) continue;
           LOCAL[id].configured = !!info.configured;
           LOCAL[id].keyPrefix = info.keyPrefix || null;
+          LOCAL[id].serverState = info.state || null;
+          LOCAL[id].extraMissing = !!info.extraMissing;
+          LOCAL[id].resolvedEnv = info.resolvedEnv || info.env || null;
+          LOCAL[id].aliases = Array.isArray(info.aliases) ? info.aliases : [];
           if (LOCAL[id].status === 'idle' && info.configured) LOCAL[id].status = 'idle'; // mantém idle mas mostra prefixo
         }
         if (els.iacNote) els.iacNote.textContent = `Última atualização: ${new Date().toLocaleTimeString()} · .env em ${out.envFile || '.env'}`;
@@ -4534,10 +4664,10 @@ function initRC19Mobile() {
     window.__rc27SetPhase = function (d) {
       if (!d) return;
       window.__rc27UpdateStepper({
-        currentPhase: d.phase,
+        currentPhase: d.phase || d.fase,
         status: d.status || 'active',
         label: d.label || null,
-        summary: d.summary || null,
+        summary: d.summary || d.info || null,
         scopeId: d.scopeId || null
       });
     };
@@ -4569,6 +4699,27 @@ function initRC19Mobile() {
           try { tInput.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
         }
         try { doSubmit({ source: 'rc27' }); } catch {}
+        return;
+      }
+      if (typeof sendWS === 'function') sendWS({ type: 'chat:send', text });
+    };
+
+    // N8N · Envia autorização/negação de workflow (mesmo padrão do RC27 internet)
+    window.__n8nSendAuth = function (authorized, scopeId, workflowId) {
+      const cmd = authorized ? 'N8N_WORKFLOW_AUTHORIZED' : 'N8N_WORKFLOW_DENIED';
+      const text = cmd + ' ' + JSON.stringify({ workflowId: workflowId || null, scopeId: scopeId || null, authorized: Boolean(authorized) });
+      if (typeof window.__n8nHideAuthModal === 'function') {
+        try { window.__n8nHideAuthModal(); } catch (_) {}
+      }
+      if (typeof doSubmit === 'function') {
+        const tInput = document.getElementById('trae-message-input') || document.getElementById('message-input');
+        if (tInput) {
+          const prev = (tInput.value || '').trim();
+          tInput.value = prev ? (prev + '\n\n' + text) : text;
+          tInput.style.height = 'auto';
+          try { tInput.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
+        }
+        try { doSubmit({ source: 'n8n' }); } catch {}
         return;
       }
       if (typeof sendWS === 'function') sendWS({ type: 'chat:send', text });

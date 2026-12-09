@@ -127,11 +127,20 @@
   <div class="toast" id="toast"></div>
 
 <script>
-const API = '/api/freelance';
+// Base da API: mesma origem quando servida pelo Node. Se a página for aberta
+// como arquivo (file://), usa o servidor local padrão; também aceita
+// ?api=http://host:porta para apontar para outro servidor (ex.: IP do PC no celular).
+function apiBase(){
+  const q = new URLSearchParams(location.search).get('api');
+  if(q) return q.replace(/\/+$/,'');
+  if(location.protocol === 'file:') return 'http://localhost:3000';
+  return '';
+}
+function serverOrigin(){ return apiBase() || location.origin; }
+const API = apiBase() + '/api/freelance';
 let JOBS = [];
 let checkinJobId = null;
-const IS_FILE = location.protocol === 'file:';
-const FILE_WARN = '<div class="empty" style="color:#92400e">⚠️ Página aberta como arquivo (file://). Abra pelo servidor, ex.: <b>http://localhost:3000/freelance.html</b></div>';
+const OFFLINE_HINT = 'Não foi possível falar com o servidor. Confirme se o Node está rodando e abra por http://localhost:3000/freelance.html';
 
 function toast(msg){
   const t = document.getElementById('toast');
@@ -145,7 +154,6 @@ function openModal(id){ document.getElementById(id).classList.add('open'); }
 function closeModal(id){ document.getElementById(id).classList.remove('open'); }
 
 async function loadJobs(){
-  if(IS_FILE){ document.getElementById('jobs').innerHTML = FILE_WARN; return; }
   try{
     const r = await fetch(API + '/jobs');
     const data = await r.json();
@@ -155,7 +163,7 @@ async function loadJobs(){
     document.getElementById('sum-dias').textContent = data.totalDias || 0;
     renderJobs();
   }catch(e){
-    document.getElementById('jobs').innerHTML = '<div class="empty">Não foi possível carregar. '+esc(e.message)+'</div>';
+    document.getElementById('jobs').innerHTML = '<div class="empty">'+OFFLINE_HINT+'<br><small>('+esc(e.message)+')</small></div>';
   }
 }
 
@@ -264,7 +272,7 @@ async function toggleStatus(id, atual){
 }
 
 async function copiarLink(token){
-  const url = location.origin + '/cliente.html?token=' + encodeURIComponent(token);
+  const url = serverOrigin() + '/cliente.html?token=' + encodeURIComponent(token);
   try{
     if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(url); }
     else { const ta=document.createElement('textarea'); ta.value=url; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }

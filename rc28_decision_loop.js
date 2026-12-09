@@ -42,7 +42,8 @@ export function _rc28PhaseLabel(fase) {
 }
 
 function _emitWs(ws, type, payload) {
-  try { if (ws && typeof ws.send === 'function') ws.send(JSON.stringify({ type, ...payload })); } catch {}
+  // FASE 6 · formato de wire padronizado: { type, data, ts } (o frontend lê msg.data)
+  try { if (ws && typeof ws.send === 'function') ws.send(JSON.stringify({ type, data: payload || {}, ts: Date.now() })); } catch {}
 }
 
 function _mergeDecidePatchAndTrace(d, step, phaseFrom, phaseTo) {
@@ -509,6 +510,8 @@ export async function rc28RunDecisionLoop(opts) {
       _emitWs(ws, 'orch:human_intervention_needed', {
         taskId: null, level: 'warn', step, maxCycles,
         finalReason: decide.reason || 'HUMAN_REVIEW',
+        reason: decide.reason || 'HUMAN_REVIEW',
+        details: `RC28 (step ${step}/${maxCycles})`,
         userMessage: `🧲 RC28 (step ${step}/${maxCycles}): ${decide.reason || 'Intervenção humana necessária.'}`,
       });
       handledFinal = { handled: true, rc28: 'blocked_human', steps: step, state: centralState, reason: 'human_review_blocked' };
@@ -778,6 +781,8 @@ export async function rc28RunDecisionLoop(opts) {
     _emitWs(ws, 'orch:human_intervention_needed', {
       taskId: null, level: 'error', step, maxCycles,
       finalReason: `maxCycles=${maxCycles} excedido.`,
+      reason: `maxCycles=${maxCycles} excedido.`,
+      details: `RC28 executou ${step}/${maxCycles} ciclos sem completar §19.`,
       userMessage: `🧲 RC28 executou ${step}/${maxCycles} ciclos sem completar §19. Requer revisão humana.`
     });
     handledFinal = { handled: true, rc28: 'max_cycles', steps: step, state: centralState, reason: 'max_cycles_excedido' };
