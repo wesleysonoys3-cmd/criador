@@ -26,7 +26,8 @@
     { id: "n8n", name: "N8N" },
     { id: "btc", name: "BTC Market" },
     { id: "quantfury", name: "Quantfury" },
-    { id: "freelance", name: "Freelancer" }
+    { id: "freelance", name: "Freelancer" },
+    { id: "device", name: "Dispositivo" }
   ];
   // Módulos da SPA principal exibidos como apps. Cada um abre a aba
   // correspondente num iframe via rota "/index.html?tab=<id>" (reaproveita as telas existentes).
@@ -409,6 +410,7 @@
     else if (win.appId === "launcher") renderLauncher(win);
     else if (win.appId === "projetos") renderProjetos(win);
     else if (win.appId === "freelance") renderFreelance(win);
+    else if (win.appId === "device") renderDevice(win);
     else if (Object.prototype.hasOwnProperty.call(MODULE_APPS, win.appId)) renderModuleApp(win, win.appId);
   }
 
@@ -964,6 +966,173 @@
     var note = document.getElementById(win.id + "-freelance-note");
     if (frame && note) frame.onload = function () { note.style.display = "none"; };
     setStatusLine(win, label + " pronto");
+  }
+
+  // ===== DISPOSITIVO (TIAgente Authority) =====
+  function renderDevice(win) {
+    win.content.innerHTML =
+      '<div class="app-panel device-panel">'
+      + '<div class="device-header">'
+      + '<h2>Dispositivo</h2>'
+      + '<span class="device-conn" id="' + win.id + '-conn">Verificando…</span>'
+      + '</div>'
+      + '<div class="device-grid">'
+      + '<section class="device-card"><h3>Identificação</h3>'
+      + '<dl id="' + win.id + '-ident"></dl></section>'
+      + '<section class="device-card"><h3>Recursos</h3>'
+      + '<ul id="' + win.id + '-caps" class="device-caps"></ul></section>'
+      + '<section class="device-card device-card-wide"><h3>Diretórios autorizados</h3>'
+      + '<ul id="' + win.id + '-dirs" class="device-dirs"></ul>'
+      + '<div class="device-add-dir"><input type="text" id="' + win.id + '-dir-input" placeholder="/caminho/absoluto">'
+      + '<button class="btn-primary" data-device-action="add-dir">Autorizar</button></div></section>'
+      + '<section class="device-card"><h3>Sessões</h3>'
+      + '<div id="' + win.id + '-sessions" class="device-sessions"></div>'
+      + '<button class="btn-danger" data-device-action="revoke-sessions">Revogar outras sessões</button></section>'
+      + '<section class="device-card device-card-wide"><h3>Atividades recentes</h3>'
+      + '<div id="' + win.id + '-activity" class="device-activity"><p class="muted">Carregando…</p></div></section>'
+      + '<section class="device-card device-card-wide"><h3>Guardião (checkpoints)</h3>'
+      + '<div id="' + win.id + '-guardian" class="device-activity"><p class="muted">Carregando…</p></div></section>'
+      + '</div>'
+      + '<div class="device-actions">'
+      + '<button class="btn-primary" data-device-action="refresh">Atualizar</button>'
+      + '<button class="btn-danger" data-device-action="logout">Sair (revogar esta sessão)</button>'
+      + '</div>'
+      + '</div>';
+    bindDeviceActions(win);
+    loadDeviceData(win);
+    setStatusLine(win, "Dispositivo");
+  }
+
+  function bindDeviceActions(win) {
+    win.content.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-device-action]");
+      if (!btn) return;
+      var action = btn.getAttribute("data-device-action");
+      if (action === "refresh") loadDeviceData(win);
+      else if (action === "do-login") deviceDoLogin(win);
+      else if (action === "add-dir") deviceAddDir(win);
+      else if (action === "remove-dir") deviceRemoveDir(win, btn.getAttribute("data-dir"));
+      else if (action === "revoke-sessions") deviceRevokeSessions(win);
+      else if (action === "logout") deviceLogout(win);
+    });
+  }
+
+  function deviceGetJSON(url, cb, body) {
+    var opt = { headers: { "Content-Type": "application/json" }, credentials: "same-origin" };
+    if (body) { opt.method = "POST"; opt.body = JSON.stringify(body); }
+    fetch(url, opt).then(function (r) { return r.json(); }).then(function (d) { cb(null, d); }).catch(function (e) { cb(e); });
+  }
+
+  function loadDeviceData(win) {
+    var conn = document.getElementById(win.id + "-conn");
+    if (conn) conn.textContent = "Carregando…";
+    fetch("/api/device/status", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) {
+        if (conn) { conn.textContent = "Desconectado (faça login)"; conn.className = "device-conn off"; }
+        deviceShowLogin(win);
+        return;
+      }
+      if (conn) { conn.textContent = "Conectado"; conn.className = "device-conn on"; }
+      var ident = document.getElementById(win.id + "-ident");
+      if (ident) ident.innerHTML =
+        "<dt>Nome</dt><dd>" + escapeHtml(d.device.name) + "</dd>"
+        + "<dt>Sistema</dt><dd>" + escapeHtml(d.device.platform + " " + d.device.arch) + "</dd>"
+        + "<dt>Node</dt><dd>" + escapeHtml(d.device.nodeVersion) + "</dd>"
+        + "<dt>Uptime</dt><dd>" + Math.floor(d.device.uptime) + "s</dd>";
+      var caps = document.getElementById(win.id + "-caps");
+      if (caps) caps.innerHTML = (d.capabilities || []).map(function (c) { return '<li><span class="cap-dot"></span>' + escapeHtml(c) + "</li>"; }).join("");
+      renderDeviceDirs(win, d.allowedDirs || []);
+      renderDeviceSessions(win);
+      renderDeviceActivity(win);
+      renderDeviceGuardian(win);
+    }).catch(function () {
+      if (conn) { conn.textContent = "Erro de conexão"; conn.className = "device-conn off"; }
+    });
+  }
+
+  function deviceShowLogin(win) {
+    var panel = win.content.querySelector(".device-card");
+    var ident = document.getElementById(win.id + "-ident");
+    if (!ident) return;
+    ident.innerHTML =
+      '<dt>Autenticação</dt><dd><input type="password" id="' + win.id + '-login-pass" placeholder="Sua senha de proprietário" style="width:100%;margin-top:4px"></dd>'
+      + '<dt></dt><dd><button class="btn-primary" data-device-action="do-login">Entrar</button></dd>';
+    var pass = document.getElementById(win.id + "-login-pass");
+    if (pass) pass.addEventListener("keydown", function (e) { if (e.key === "Enter") deviceDoLogin(win); });
+  }
+
+  function deviceDoLogin(win) {
+    var pass = document.getElementById(win.id + "-login-pass");
+    if (!pass) return;
+    fetch("/api/owner/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pass.value, device: navigator.userAgent.slice(0, 60) }) }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.ok) { loadDeviceData(win); }
+      else {
+        var conn = document.getElementById(win.id + "-conn");
+        if (conn) { conn.textContent = "Senha inválida" + (d.remaining != null ? " (" + d.remaining + " tentativas)" : ""); conn.className = "device-conn off"; }
+      }
+    }).catch(function () { });
+  }
+
+  function renderDeviceDirs(win, dirs) {
+    var ul = document.getElementById(win.id + "-dirs");
+    if (!ul) return;
+    if (!dirs.length) { ul.innerHTML = '<li class="muted">Nenhum diretório autorizado. Adicione um para liberar acesso a arquivos.</li>'; return; }
+    ul.innerHTML = dirs.map(function (d) { return '<li><code>' + escapeHtml(d) + '</code> <button class="btn-link" data-device-action="remove-dir" data-dir="' + encodeURIComponent(d) + '">remover</button></li>'; }).join("");
+  }
+
+  function deviceAddDir(win) {
+    var inp = document.getElementById(win.id + "-dir-input");
+    if (!inp || !inp.value.trim()) return;
+    fetch("/api/device/allowed-dirs", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: inp.value.trim() }) }).then(function (r) { return r.json(); }).then(function () { inp.value = ""; loadDeviceData(win); });
+  }
+
+  function deviceRemoveDir(win, dirEncoded) {
+    var dir = decodeURIComponent(dirEncoded);
+    fetch("/api/device/allowed-dirs", { method: "DELETE", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: dir }) }).then(function () { loadDeviceData(win); });
+  }
+
+  function renderDeviceSessions(win) {
+    fetch("/api/owner/sessions", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      var el = document.getElementById(win.id + "-sessions");
+      if (!el || !d.ok) return;
+      el.innerHTML = (d.sessions || []).map(function (s) {
+        var me = s.id === d.currentId;
+        return '<div class="session-row' + (me ? " session-me" : "") + '">'
+          + '<span class="session-device">' + escapeHtml(s.device || "navegador") + (me ? " (atual)" : "") + "</span>"
+          + '<span class="session-time">' + new Date(s.lastSeen || s.createdAt).toLocaleString() + "</span>"
+          + "</div>";
+      }).join("");
+    }).catch(function () { });
+  }
+
+  function deviceRevokeSessions(win) {
+    fetch("/api/owner/revoke-sessions", { method: "POST", credentials: "same-origin" }).then(function () { loadDeviceData(win); });
+  }
+
+  function deviceLogout(win) {
+    fetch("/api/owner/logout", { method: "POST", credentials: "same-origin" }).then(function () { loadDeviceData(win); });
+  }
+
+  function renderDeviceActivity(win) {
+    fetch("/api/device/exec/audit", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      var el = document.getElementById(win.id + "-activity");
+      if (!el) return;
+      if (!d.audit || !d.audit.length) { el.innerHTML = '<p class="muted">Nenhuma atividade recente.</p>'; return; }
+      el.innerHTML = d.audit.slice(-20).reverse().map(function (a) {
+        return '<div class="activity-row"><span class="activity-cmd">' + escapeHtml(a.command) + '</span><span class="activity-args">' + escapeHtml((a.args || "").slice(0, 60)) + '</span></div>';
+      }).join("");
+    }).catch(function () { });
+  }
+
+  function renderDeviceGuardian(win) {
+    fetch("/api/device/guardian/checkpoints", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      var el = document.getElementById(win.id + "-guardian");
+      if (!el) return;
+      if (!d.checkpoints || !d.checkpoints.length) { el.innerHTML = '<p class="muted">Nenhum checkpoint registrado.</p>'; return; }
+      el.innerHTML = d.checkpoints.slice(-15).map(function (c) {
+        return '<div class="activity-row"><span class="activity-cmd">' + escapeHtml(c.operation) + '</span><span class="activity-args">' + escapeHtml(c.target || c.reason || "") + '</span><span class="activity-time">' + new Date(c.ts).toLocaleString() + "</span></div>";
+      }).join("");
+    }).catch(function () { });
   }
 
   function studioPreviewUrl(slug) {

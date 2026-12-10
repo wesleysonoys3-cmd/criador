@@ -27,6 +27,7 @@ import { WebSocketServer } from 'ws';
 import * as fs from 'node:fs/promises';
 import * as fsc from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { exec, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -63,6 +64,9 @@ import * as N8nSvc from './n8n/service.js';
 import FreelancerRoutes from './freelancer_routes.js';
 import * as TaskManager from './tiagent_task_manager.js';
 import { createOwnerAuthority } from './tiagent_owner_authority.js';
+import { createLocalFs } from './tiagent_local_fs.js';
+import { createLocalExec } from './tiagent_local_exec.js';
+import { createGuardian } from './tiagent_guardian.js';
 const BTC_MI_DATA_DIR = path.resolve(process.cwd(), 'btc_market/data');
 const JOGOS_DATA_DIR = path.resolve(process.cwd(), 'jogos/data');
 const CURRICULOS_DATA_DIR = path.resolve(process.cwd(), 'curriculos/data');
@@ -2918,6 +2922,32 @@ function makeSessionTools(session, ws) {
     n8n_list_workflows: (a) => toolN8nListWorkflows(session, a),
     n8n_run_workflow: (a) => toolN8nRunWorkflow(session, a),
     n8n_get_execution: (a) => toolN8nGetExecution(session, a),
+    // TIAgente Authority: ferramentas locais (diretórios autorizados)
+    local_list_dir: async (a) => {
+      const dirs = OwnerAuthority.getAllowedDirs();
+      if (!dirs.length) return JSON.stringify({ ok: false, error: 'Nenhum diretório autorizado. Peça ao proprietário para adicionar em Dispositivo.' });
+      const r = await LocalFs.listDir(a && a.dir);
+      return JSON.stringify(r);
+    },
+    local_read_file: async (a) => {
+      const r = await LocalFs.readFile(a && a.path);
+      return JSON.stringify(r);
+    },
+    local_write_file: async (a) => {
+      const allowed = OwnerAuthority.isDirAllowed(a && a.path);
+      if (!allowed.ok) return JSON.stringify(allowed);
+      await Guardian.createCheckpoint({ target: a.path, operation: 'local_write', risk: 'medium' });
+      const r = await LocalFs.writeFile(a.path, a.content);
+      return JSON.stringify(r);
+    },
+    local_command: async (a) => {
+      const cmd = String((a && a.command) || '');
+      const parsed = LocalExec.parseCommand(cmd);
+      if (!parsed.ok) return JSON.stringify(parsed);
+      await Guardian.createCheckpoint({ target: null, operation: 'local_exec:' + parsed.command, risk: parsed.risk, reason: cmd });
+      const r = await LocalExec.run(cmd, { cwd: a && a.cwd, confirmed: true });
+      return JSON.stringify(r);
+    },
   };
 }
 
@@ -3149,6 +3179,49 @@ const TOOL_DECLARATIONS = [
         executionId: { type: 'STRING', description: 'ID da execução retornado por n8n_run_workflow.' },
       },
       required: ['executionId'],
+    },
+  },
+  // ===== TIAgente Authority: ferramentas locais (diretórios autorizados) =====
+  {
+    name: 'local_list_dir',
+    description: 'Lista arquivos em um diretório AUTORIZADO pelo proprietário. Só funciona em diretórios adicionados em Dispositivo > Diretórios autorizados.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { dir: { type: 'STRING', description: 'Caminho absoluto do diretório autorizado.' } },
+      required: ['dir'],
+    },
+  },
+  {
+    name: 'local_read_file',
+    description: 'Lê um arquivo dentro de um diretório AUTORIZADO pelo proprietário.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { path: { type: 'STRING', description: 'Caminho absoluto do arquivo (dentro de um diretório autorizado).' } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'local_write_file',
+    description: 'Cria ou sobrescreve um arquivo em diretório AUTORIZADO. Backup automático é criado antes.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Caminho absoluto do arquivo.' },
+        content: { type: 'STRING', description: 'Conteúdo a escrever.' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'local_command',
+    description: 'Executa um comando da whitelist (ls, cat, git, npm, node, etc.) no diretório autorizado. Comandos não permitidos ou perigosos são bloqueados.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        command: { type: 'STRING', description: 'Comando completo a executar (ex: git status).' },
+        cwd: { type: 'STRING', description: 'Diretório de execução (dentro dos autorizados).' },
+      },
+      required: ['command'],
     },
   },
 ];
@@ -4047,6 +4120,213 @@ function _ownerBroadcast(type, data) {
 }
 const OwnerAuthority = createOwnerAuthority({ dataDir: OWNER_AUTHORITY_DIR, emit: _ownerBroadcast, log: (m) => console.log(m) });
 try { OwnerAuthority.init({ envPassword: process.env.OWNER_AUTHORITY_PASSWORD || null }); } catch (eOwn) { console.warn('[OWNER_AUTH] init falhou:', eOwn && eOwn.message || eOwn); }
+
+// ===== ETAPA B · Sessões persistentes do proprietário =====
+const SESSION_COOKIE = 'ti_owner_sess';
+const SESSION_COOKIE_OPTS = { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 30 * 24 * 60 * 60 * 1000, path: '/' };
+
+function parseCookies(req) {
+  const raw = (req && req.headers && req.headers.cookie) || '';
+  const out = {};
+  for (const part of String(raw).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+// Middleware: injeta req.ownerSession se o cookie de sessão for válido.
+function ownerSessionMiddleware(req, res, next) {
+  const cookies = parseCookies(req);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) { req.ownerSession = null; return next(); }
+  const v = OwnerAuthority.validateSession(token);
+  req.ownerSession = v.ok ? v.session : null;
+  if (!v.ok) res.clearCookie(SESSION_COOKIE, SESSION_COOKIE_OPTS);
+  next();
+}
+app.use(ownerSessionMiddleware);
+
+// Login: valida credencial e emite sessão persistente (cookie HttpOnly).
+app.post('/api/owner/login', express.json({ limit: '100kb' }), (req, res) => {
+  const { password, device } = req.body || {};
+  const ip = (req.ip || req.socket?.remoteAddress || '').toString();
+  const ua = (req.headers && req.headers['user-agent']) || null;
+  const r = OwnerAuthority.createSession({ password, device: device || 'navegador', ip, userAgent: ua });
+  if (!r.ok) {
+    return res.status(r.reason === 'bloqueado_tentativas' ? 429 : 401).json({ ok: false, reason: r.reason, retryAfterMs: r.retryAfterMs || null, remaining: r.remaining || null });
+  }
+  res.cookie(SESSION_COOKIE, r.token, SESSION_COOKIE_OPTS);
+  res.json({ ok: true, session: r.session });
+});
+
+// Logout: revoga a sessão atual.
+app.post('/api/owner/logout', (req, res) => {
+  if (req.ownerSession) OwnerAuthority.revokeSession(req.ownerSession.id);
+  res.clearCookie(SESSION_COOKIE, SESSION_COOKIE_OPTS);
+  res.json({ ok: true });
+});
+
+// Revoga TODAS as sessões (exceto a atual, se houver).
+app.post('/api/owner/revoke-sessions', (req, res) => {
+  if (!req.ownerSession) return res.status(401).json({ ok: false, reason: 'nao_autenticado' });
+  const r = OwnerAuthority.revokeAllSessions({ keepCurrentId: req.ownerSession.id });
+  res.json({ ok: true, revoked: r.revoked, sessions: OwnerAuthority.listSessions() });
+});
+
+// Lista sessões ativas (requer sessão válida).
+app.get('/api/owner/sessions', (req, res) => {
+  if (!req.ownerSession) return res.status(401).json({ ok: false, reason: 'nao_autenticado' });
+  res.json({ ok: true, sessions: OwnerAuthority.listSessions(), currentId: req.ownerSession.id });
+});
+
+// Estado de autenticação (público: informa se há sessão válida).
+app.get('/api/owner/auth-status', (req, res) => {
+  res.json({ ok: true, authenticated: !!req.ownerSession, session: req.ownerSession || null, credentialConfigured: OwnerAuthority.hasCredential() });
+});
+
+// ===== ETAPA C/D/E · Serviço local: FS, Terminal, Guardian =====
+// Helper que entrega os diretórios autorizados ao módulo de FS.
+function _ownerAllowedDirs() { return OwnerAuthority.getAllowedDirs(); }
+
+const LocalFs = createLocalFs({
+  isDirAllowedFn: Object.assign(
+    (p) => OwnerAuthority.isDirAllowed(p),
+    { __getDirs: _ownerAllowedDirs }
+  ),
+  log: (m) => console.log(m)
+});
+
+const LocalExec = createLocalExec({ log: (m) => console.log(m) });
+
+const Guardian = createGuardian({
+  dataDir: path.resolve(process.cwd(), 'tiagent_guardian'),
+  log: (m) => console.log(m)
+});
+
+// Middleware: exige sessão válida para acessar recursos locais.
+function requireOwnerSession(req, res, next) {
+  if (!req.ownerSession) return res.status(401).json({ ok: false, reason: 'nao_autenticado' });
+  next();
+}
+
+// --- Device status (requer sessão) ---
+app.get('/api/device/status', requireOwnerSession, (req, res) => {
+  res.json({
+    ok: true,
+    device: {
+      name: process.env.TIAGENT_DEVICE_NAME || os.hostname(),
+      platform: process.platform,
+      arch: process.arch,
+      nodeVersion: process.version,
+      uptime: process.uptime(),
+      cwd: process.cwd()
+    },
+    connection: { state: 'connected', local: true },
+    capabilities: ['files', 'terminal', 'guardian'],
+    allowedDirs: OwnerAuthority.getAllowedDirs(),
+    activeSessions: OwnerAuthority.status().activeSessions
+  });
+});
+
+// --- Diretórios autorizados ---
+app.get('/api/device/allowed-dirs', requireOwnerSession, (req, res) => {
+  res.json({ ok: true, dirs: OwnerAuthority.getAllowedDirs() });
+});
+
+app.post('/api/device/allowed-dirs', requireOwnerSession, express.json({ limit: '100kb' }), (req, res) => {
+  const r = OwnerAuthority.addAllowedDir(req.body && req.body.dir);
+  res.json(r);
+});
+
+app.delete('/api/device/allowed-dirs', requireOwnerSession, express.json({ limit: '100kb' }), (req, res) => {
+  const r = OwnerAuthority.removeAllowedDir(req.body && req.body.dir);
+  res.json(r);
+});
+
+// --- FS: listar ---
+app.post('/api/device/fs/list', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const r = await LocalFs.listDir(req.body && req.body.dir, { recursive: req.body && req.body.recursive });
+  res.json(r);
+});
+
+// --- FS: ler ---
+app.post('/api/device/fs/read', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const r = await LocalFs.readFile(req.body && req.body.path);
+  res.json(r);
+});
+
+// --- FS: escrever (com backup via Guardian) ---
+app.post('/api/device/fs/write', requireOwnerSession, express.json({ limit: '10mb' }), async (req, res) => {
+  const { path: target, content } = req.body || {};
+  const allowed = OwnerAuthority.isDirAllowed(target);
+  if (!allowed.ok) return res.json(allowed);
+  await Guardian.createCheckpoint({ target, operation: 'write', risk: 'medium', sessionId: req.ownerSession.id });
+  const r = await LocalFs.writeFile(target, content);
+  res.json(r);
+});
+
+// --- FS: editar ---
+app.post('/api/device/fs/edit', requireOwnerSession, express.json({ limit: '10mb' }), async (req, res) => {
+  const { path: target, old, new: newStr, all } = req.body || {};
+  const allowed = OwnerAuthority.isDirAllowed(target);
+  if (!allowed.ok) return res.json(allowed);
+  await Guardian.createCheckpoint({ target, operation: 'edit', risk: 'medium', sessionId: req.ownerSession.id });
+  const r = await LocalFs.editFile(target, old, newStr, { all });
+  res.json(r);
+});
+
+// --- FS: mkdir ---
+app.post('/api/device/fs/mkdir', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const r = await LocalFs.mkdir(req.body && req.body.dir);
+  res.json(r);
+});
+
+// --- FS: remover (exige confirmação) ---
+app.post('/api/device/fs/remove', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const { path: target, confirmed } = req.body || {};
+  const allowed = OwnerAuthority.isDirAllowed(target);
+  if (!allowed.ok) return res.json(allowed);
+  const auth = Guardian.authorizeOperation({ operation: 'remove', risk: 'high', confirmed });
+  if (!auth.ok) return res.json(auth);
+  await Guardian.createCheckpoint({ target, operation: 'remove', risk: 'high', sessionId: req.ownerSession.id });
+  const r = await LocalFs.remove(target, { confirmed });
+  res.json(r);
+});
+
+// --- FS: backups ---
+app.post('/api/device/fs/backups', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const r = await LocalFs.listBackups(req.body && req.body.dir);
+  res.json(r);
+});
+
+// --- Terminal: comandos permitidos ---
+app.get('/api/device/exec/allowed', requireOwnerSession, (req, res) => {
+  res.json({ ok: true, commands: LocalExec.listAllowed() });
+});
+
+// --- Terminal: executar ---
+app.post('/api/device/exec/run', requireOwnerSession, express.json({ limit: '100kb' }), async (req, res) => {
+  const { command, cwd, confirmed } = req.body || {};
+  const parsed = LocalExec.parseCommand(command);
+  if (!parsed.ok) return res.json(parsed);
+  await Guardian.createCheckpoint({ target: null, operation: `exec:${parsed.command}`, risk: parsed.risk, sessionId: req.ownerSession.id, reason: command });
+  const r = await LocalExec.run(command, { cwd, confirmed });
+  res.json(r);
+});
+
+// --- Terminal: auditoria ---
+app.get('/api/device/exec/audit', requireOwnerSession, (req, res) => {
+  res.json({ ok: true, audit: LocalExec.getAudit({ limit: 100 }) });
+});
+
+// --- Guardian: checkpoints ---
+app.get('/api/device/guardian/checkpoints', requireOwnerSession, (req, res) => {
+  res.json({ ok: true, checkpoints: Guardian.listCheckpoints({ limit: 50 }) });
+});
 
 /* ===== FASE 5 · Métricas de IA (somente valores MEDIDOS, sem estimativas) ===== */
 const brainMetrics = {

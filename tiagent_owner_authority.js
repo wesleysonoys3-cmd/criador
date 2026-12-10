@@ -40,6 +40,7 @@ const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_LOCKOUT_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2h, igual ao scope de internet
 const PENDING_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 dias
 
 function nowMs() { return Date.now(); }
 
@@ -90,6 +91,8 @@ export function createOwnerAuthority({ dataDir, emit = null, log = null, maxAtte
     grants: [],                // autorizações concedidas
     pending: [],               // solicitações aguardando senha
     history: [],               // trilha de auditoria
+    sessions: [],              // sessões persistentes de navegador (tokens opacos)
+    allowedDirs: [],           // diretórios autorizados para acesso local (FS)
     limits: {
       enabled: true,
       maxRisk: 'critical',
@@ -121,6 +124,8 @@ export function createOwnerAuthority({ dataDir, emit = null, log = null, maxAtte
         db.grants = Array.isArray(db.grants) ? db.grants : [];
         db.pending = Array.isArray(db.pending) ? db.pending : [];
         db.history = Array.isArray(db.history) ? db.history : [];
+        db.sessions = Array.isArray(db.sessions) ? db.sessions : [];
+        db.allowedDirs = Array.isArray(db.allowedDirs) ? db.allowedDirs : [];
         db.limits = Object.assign({ enabled: true, maxRisk: 'critical', allowedDomains: ['*'], maxActiveGrants: 50, grantTtlMs: GRANT_TTL_MS }, db.limits || {});
         db.lockout = Object.assign({ failCount: 0, until: 0 }, db.lockout || {});
       }
@@ -398,6 +403,119 @@ export function createOwnerAuthority({ dataDir, emit = null, log = null, maxAtte
     return db.history.slice(-n);
   }
 
+  // ---- Sessões persistentes de navegador ---------------------------------
+  function _activeSessions(ts = nowMs()) {
+    return (db.sessions || []).filter(s => s && s.status === 'active' && (!s.expiresAt || s.expiresAt > ts));
+  }
+
+  function publicSession(s) {
+    return {
+      id: s.id, device: s.device, ip: s.ip, userAgent: s.userAgent,
+      status: s.status, createdAt: s.createdAt, expiresAt: s.expiresAt, lastSeen: s.lastSeen
+    };
+  }
+
+  // Cria sessão após login válido. Retorna token opaco (só transmitido uma vez).
+  function createSession({ password, device = 'navegador', ip = null, userAgent = null, ttlMs = DEFAULT_SESSION_TTL_MS } = {}) {
+    const v = verifyPassword(password);
+    if (!v.ok) return { ok: false, reason: v.reason, retryAfterMs: v.retryAfterMs || null, remaining: v.remaining || null };
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const sess = {
+      id: genId('sess'),
+      tokenHash,        // NUNCA armazenamos o token em texto puro
+      device: String(device || 'navegador').slice(0, 80),
+      ip: ip ? String(ip).slice(0, 64) : null,
+      userAgent: userAgent ? String(userAgent).slice(0, 200) : null,
+      status: 'active',
+      createdAt: nowMs(),
+      expiresAt: nowMs() + (ttlMs || DEFAULT_SESSION_TTL_MS),
+      lastSeen: nowMs()
+    };
+    db.sessions = db.sessions || [];
+    db.sessions.push(sess);
+    if (db.sessions.length > 100) db.sessions = db.sessions.slice(-100);
+    _history('session_created', { sessionId: sess.id, device: sess.device });
+    persist();
+    emitFn('owner:session_created', { session: publicSession(sess) });
+    return { ok: true, token, session: publicSession(sess) };
+  }
+
+  // Valida token (recebe em texto puro, compara hash). Atualiza lastSeen.
+  function validateSession(token) {
+    if (!token) return { ok: false, reason: 'sem_token' };
+    const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
+    const s = _activeSessions().find(x => x.tokenHash === tokenHash);
+    if (!s) return { ok: false, reason: 'sessao_invalida_ou_expirada' };
+    s.lastSeen = nowMs();
+    persist();
+    return { ok: true, session: publicSession(s) };
+  }
+
+  function listSessions() {
+    return (db.sessions || []).slice(-50).reverse().map(publicSession);
+  }
+
+  function revokeSession(id) {
+    const s = (db.sessions || []).find(x => x && x.id === id);
+    if (!s) return { ok: false, reason: 'sessao_nao_encontrada' };
+    s.status = 'revoked';
+    s.revokedAt = nowMs();
+    _history('session_revoked', { sessionId: id });
+    persist();
+    return { ok: true };
+  }
+
+  function revokeAllSessions({ keepCurrentId = null } = {}) {
+    let n = 0;
+    for (const s of db.sessions || []) {
+      if (s && s.status === 'active' && (!keepCurrentId || s.id !== keepCurrentId)) {
+        s.status = 'revoked'; s.revokedAt = nowMs(); n++;
+      }
+    }
+    _history('all_sessions_revoked', { count: n });
+    persist();
+    return { ok: true, revoked: n };
+  }
+
+  // ---- Diretórios autorizados (escopo de FS local) -----------------------
+  function getAllowedDirs() { return Array.isArray(db.allowedDirs) ? db.allowedDirs.slice() : []; }
+
+  function addAllowedDir(dirPath) {
+    if (!dirPath || typeof dirPath !== 'string') return { ok: false, reason: 'caminho_invalido' };
+    const resolved = path.resolve(String(dirPath).trim());
+    db.allowedDirs = Array.isArray(db.allowedDirs) ? db.allowedDirs : [];
+    if (db.allowedDirs.includes(resolved)) return { ok: true, dir: resolved, already: true };
+    db.allowedDirs.push(resolved);
+    _history('allowed_dir_added', { dir: resolved });
+    persist();
+    return { ok: true, dir: resolved };
+  }
+
+  function removeAllowedDir(dirPath) {
+    const resolved = path.resolve(String(dirPath || '').trim());
+    const before = db.allowedDirs.length;
+    db.allowedDirs = (db.allowedDirs || []).filter(d => d !== resolved);
+    if (db.allowedDirs.length === before) return { ok: false, reason: 'dir_nao_autorizado' };
+    _history('allowed_dir_removed', { dir: resolved });
+    persist();
+    return { ok: true };
+  }
+
+  // Verifica se um caminho está dentro de algum diretório autorizado.
+  function isDirAllowed(targetPath) {
+    if (!targetPath) return { ok: false, reason: 'caminho_invalido' };
+    const resolved = path.resolve(String(targetPath));
+    const dirs = db.allowedDirs || [];
+    for (const d of dirs) {
+      const rel = path.relative(d, resolved);
+      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+        return { ok: true, allowedDir: d };
+      }
+    }
+    return { ok: false, reason: 'fora_dos_diretorios_autorizados' };
+  }
+
   function status() {
     return {
       version: AUTHORITY_VERSION,
@@ -405,6 +523,8 @@ export function createOwnerAuthority({ dataDir, emit = null, log = null, maxAtte
       credentialUpdatedAt: (db.credential && db.credential.updatedAt) || null,
       activeGrants: _activeGrants().length,
       pendingRequests: getPending().length,
+      activeSessions: _activeSessions().length,
+      allowedDirs: getAllowedDirs(),
       limits: getLimits(),
       locked: !!(db.lockout && db.lockout.until && nowMs() < db.lockout.until),
       historyCount: db.history.length
@@ -425,7 +545,9 @@ export function createOwnerAuthority({ dataDir, emit = null, log = null, maxAtte
     setInitialFromEnv, setCredential, verifyPassword,
     getLimits, setLimits,
     requestAuthorization, grant, deny, isAuthorized,
-    listGrants, getPending, revokeGrant, revokeTask, revokeAll, getHistory
+    listGrants, getPending, revokeGrant, revokeTask, revokeAll, getHistory,
+    createSession, validateSession, listSessions, revokeSession, revokeAllSessions,
+    getAllowedDirs, addAllowedDir, removeAllowedDir, isDirAllowed,
   };
 }
 

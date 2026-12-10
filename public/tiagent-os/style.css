@@ -1962,3 +1962,42 @@ button {
   .agent-app { padding-top: 12px; }
   .agent-avatar { width: 66px; height: 66px; flex-basis: 66px; }
 }
+
+/* ===== DISPOSITIVO (TIAgente Authority) ===== */
+.device-panel { padding: 16px; overflow-y: auto; height: 100%; box-sizing: border-box; }
+.device-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.device-header h2 { margin: 0; font-size: 20px; }
+.device-conn { font-size: 13px; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+.device-conn.on { background: #10b981; color: #fff; }
+.device-conn.off { background: #ef4444; color: #fff; }
+.device-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.device-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; }
+.device-card h3 { margin: 0 0 10px; font-size: 14px; color: #374151; }
+.device-card-wide { grid-column: span 2; }
+.device-card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+.device-card dt { color: #6b7280; font-size: 12px; }
+.device-card dd { margin: 0; font-size: 13px; word-break: break-all; }
+.device-caps { list-style: none; margin: 0; padding: 0; }
+.device-caps li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+.cap-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block; }
+.device-dirs { list-style: none; margin: 0 0 10px; padding: 0; }
+.device-dirs li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px solid #f3f4f6; }
+.device-dirs code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+.device-add-dir { display: flex; gap: 6px; }
+.device-add-dir input { flex: 1; min-width: 0; }
+.device-sessions .session-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; border-bottom: 1px solid #f3f4f6; }
+.session-row.session-me { background: #eef2ff; border-radius: 4px; padding: 4px 6px; }
+.session-device { font-weight: 600; }
+.session-time { color: #9ca3af; }
+.device-activity { font-size: 12px; max-height: 180px; overflow-y: auto; }
+.activity-row { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px solid #f3f4f6; }
+.activity-cmd { font-weight: 600; color: #4f46e5; min-width: 70px; }
+.activity-args { color: #6b7280; flex: 1; word-break: break-all; }
+.activity-time { color: #9ca3af; font-size: 11px; }
+.device-actions { display: flex; gap: 10px; margin-top: 16px; }
+.btn-primary { background: #4f46e5; color: #fff; border: 0; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.btn-primary:hover { background: #4338ca; }
+.btn-danger { background: #ef4444; color: #fff; border: 0; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.btn-danger:hover { background: #dc2626; }
+.btn-link { background: none; border: 0; color: #ef4444; cursor: pointer; font-size: 12px; padding: 0; }
+.muted { color: #9ca3af; font-size: 12px; }
