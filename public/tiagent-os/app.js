@@ -713,7 +713,7 @@
       + '<div class="studio-url" id="' + win.id + '-studio-url"></div>'
       + '<input class="text-field studio-publish-field hidden" id="' + win.id + '-studio-publish" type="text" readonly aria-label="Link público">'
       + '<div class="studio-status" id="' + win.id + '-studio-status" role="status"></div>'
-      + '<div class="studio-frame-wrap device-desktop" id="' + win.id + '-studio-frame-wrap"><iframe class="browser-frame" id="' + win.id + '-studio-frame" title="Prévia do projeto" sandbox="allow-forms allow-scripts allow-pointer-lock" src="about:blank"></iframe>'
+      + '<div class="studio-frame-wrap device-desktop" id="' + win.id + '-studio-frame-wrap"><iframe class="browser-frame" id="' + win.id + '-studio-frame" title="Prévia do projeto" sandbox="allow-same-origin allow-forms allow-scripts allow-pointer-lock allow-popups" src="about:blank"></iframe>'
       + '<div class="browser-empty" id="' + win.id + '-studio-note">A prévia aparece aqui. Toque em “Abrir prévia”.</div></div>'
       + '<div class="studio-controls" id="' + win.id + '-studio-controls"></div>'
       + '<div class="studio-log" id="' + win.id + '-studio-log" role="log" aria-label="Registro de atividades"></div></div>';
