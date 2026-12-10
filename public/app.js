@@ -126,6 +126,7 @@ const els = {
   projectList: $('#project-list'),
   newProjectInput: $('#new-project-input'),
   newProjectCreate: $('#new-project-create'),
+  newProjectPrompt: $('#new-project-prompt'),
   mountFolderBtn: $('#mount-folder-btn'),
   expandTreeBtn: $('#expand-tree-btn'),
 
@@ -647,21 +648,26 @@ function switchProject(name) {
   });
   toast('Projeto alterado: ' + next);
 }
-async function createProject(name) {
+async function createProject(name, prompt) {
   const clean = String(name || '').trim();
   if (!clean) return;
+  const desc = String(prompt || '').trim();
   els.newProjectInput.value = '';
+  if (els.newProjectPrompt) els.newProjectPrompt.value = '';
   try {
+    if (desc) toast('🧠 Gerando o site com IA… isso pode levar alguns segundos');
     const r = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: clean }),
+      body: JSON.stringify(desc ? { name: clean, prompt: desc } : { name: clean }),
     });
     const d = await r.json();
     if (d && d.ok) {
       state.projects = d.projects || state.projects;
       switchProject(d.project);
-      toast('✅ Projeto criado: ' + d.project);
+      if (desc && d.scaffold && d.scaffold.generated) toast('✅ Site gerado: ' + d.project);
+      else if (desc && d.scaffold && (d.scaffold.generationFailed || d.scaffold.generationError)) toast('Projeto criado, mas a geração do site falhou — página padrão mantida', 'err');
+      else toast('✅ Projeto criado: ' + d.project);
     } else {
       toast(d?.error || 'Erro ao criar projeto', 'err');
       toggleProjectDropdown(false);
@@ -3230,7 +3236,7 @@ if (els.newProjectCreate) {
   els.newProjectCreate.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    createProject(els.newProjectInput?.value || '');
+    createProject(els.newProjectInput?.value || '', els.newProjectPrompt?.value || '');
   });
 }
 if (els.newProjectInput) {
@@ -3238,7 +3244,7 @@ if (els.newProjectInput) {
     if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      createProject(els.newProjectInput.value || '');
+      createProject(els.newProjectInput.value || '', els.newProjectPrompt?.value || '');
     }
   });
   els.newProjectInput.addEventListener('mousedown', (e) => e.stopPropagation());

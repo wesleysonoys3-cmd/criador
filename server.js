@@ -4604,6 +4604,64 @@ function ensureMinimalProjectStructure(dir, displayName) {
   return { created: true, file: 'index.html' };
 }
 
+// Considera o HTML só válido se estiver completo (fechado), evitando salvar
+// respostas truncadas pelos provedores (que renderizariam a prévia em branco).
+function isCompleteSiteHtml(html) {
+  if (!html || html.length < 500) return false;
+  const h = String(html).toLowerCase();
+  return h.includes('<body') && h.includes('</body>') && h.includes('</html>');
+}
+
+// Gera o index.html de um site a partir de uma descrição em linguagem natural.
+// Tenta os provedores em ordem e só aceita uma resposta de HTML COMPLETO.
+// Provedores não-streaming vêm primeiro: o Gemini streaming (modelo "lite")
+// trunca a saída em respostas longas.
+const SITE_GEN_PROVIDERS = ['groq', 'mistral', 'openrouter', 'deepseek', 'cerebras', 'gemini'];
+async function generateSiteHtml(projectName, prompt) {
+  const system = [
+    'Você é um desenvolvedor front-end sênior especializado em landing pages.',
+    'Gere um site COMPLETO em um ÚNICO arquivo HTML5.',
+    'Inclua o CSS dentro de <style> e o JavaScript dentro de <script> (sem arquivos externos).',
+    'O site deve ser responsivo, visualmente moderno e profissional, com conteúdo real e coerente com o pedido, em português do Brasil.',
+    'Não use CDNs, fontes externas nem imagens externas — use CSS, SVG embutido ou emoji.',
+    'Seja objetivo (uma landing page bem estruturada) e SEMPRE feche todas as tags.',
+    'Responda SOMENTE com o documento HTML completo, começando em <!doctype html>. Não inclua explicações, comentários de fora do HTML nem cercas de código (```).',
+  ].join(' ');
+  const user = `Crie o index.html para o site abaixo.\n\nProjeto: ${projectName}\nDescrição: ${prompt}\n\nEntregue o HTML completo e autossuficiente, com <body> e </html> no final.`;
+  let lastErr = null;
+  let lastProvider = null;
+  let lastModel = null;
+  for (const prov of SITE_GEN_PROVIDERS) {
+    try {
+      const result = await runLLMTextOnly({
+        provider: prov,
+        system,
+        user,
+        temperature: 0.4,
+        maxTokens: 8192,
+        tag: 'site-gen',
+      });
+      lastProvider = result?.provider || prov;
+      lastModel = result?.model || null;
+      let html = String(result?.text || '').trim();
+      // Remove cercas de código caso o modelo as inclua.
+      html = html.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/i, '').trim();
+      // Mantém apenas a partir do começo do documento, se houver texto antes.
+      const start = html.search(/<!doctype\s+html|<html[\s>]/i);
+      if (start > 0) html = html.slice(start);
+      if (isCompleteSiteHtml(html)) {
+        return { html, provider: lastProvider, model: lastModel };
+      }
+      lastErr = new Error(`resposta incompleta de ${lastProvider} (${html.length} bytes)`);
+      console.log(`[site-gen] ${lastProvider}/${lastModel} retornou HTML incompleto (${html.length} bytes); tentando próximo provedor.`);
+    } catch (err) {
+      lastErr = err;
+      console.log(`[site-gen] ${prov} erro: ${(err?.message || '').slice(0, 120)}`);
+    }
+  }
+  return { html: '', provider: lastProvider, model: lastModel, incomplete: true, error: String(lastErr?.message || lastErr || '') };
+}
+
 async function getDevPort() {
   const used = new Set(projectPorts.values());
   for (let p = PROJECT_PORT_MIN; p <= PROJECT_PORT_MAX; p++) {
@@ -6553,6 +6611,7 @@ app.get('/api/projects', async (req, res) => {
 app.post('/api/projects', async (req, res) => {
   const rawName = String(req.body?.name || '').trim();
   if (!rawName) return res.status(400).json({ ok: false, error: 'Nome do projeto é obrigatório' });
+  const prompt = String(req.body?.prompt || '').trim();
   let name = rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
   if (!name) name = 'projeto-' + Date.now().toString(36);
   const finalName = name.toLowerCase();
@@ -6561,7 +6620,26 @@ app.post('/api/projects', async (req, res) => {
   const marker = path.join(dir, '.project');
   await fs.writeFile(marker, `# ${finalName}\nCriado em ${new Date().toISOString()}\n`, 'utf8').catch(() => {});
   // ETAPA 2/3: garante estrutura mínima válida (index.html) para a prévia funcionar.
-  const scaffold = ensureMinimalProjectStructure(dir, finalName);
+  // Se houver uma descrição, o site é gerado pela IA a partir dela.
+  let scaffold;
+  if (prompt) {
+    try {
+      const gen = await generateSiteHtml(finalName, prompt);
+      if (gen.html && isCompleteSiteHtml(gen.html)) {
+        await fs.writeFile(path.join(dir, 'index.html'), gen.html, 'utf8');
+        scaffold = { created: true, file: 'index.html', generated: true, provider: gen.provider, model: gen.model };
+      } else {
+        scaffold = ensureMinimalProjectStructure(dir, finalName);
+        scaffold.generationFailed = true;
+        if (gen.error) scaffold.generationError = String(gen.error).slice(0, 300);
+      }
+    } catch (err) {
+      scaffold = ensureMinimalProjectStructure(dir, finalName);
+      scaffold.generationError = String(err?.message || err).slice(0, 300);
+    }
+  } else {
+    scaffold = ensureMinimalProjectStructure(dir, finalName);
+  }
   const prev = await startProjectPreviewServer(finalName);
   const projects = await listProjects();
   res.json({ ok: true, project: finalName, projects, port: prev?.port || null, previewUrl: prev?.url || null, scaffold });
