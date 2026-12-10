@@ -8,6 +8,7 @@ import * as crypto from 'node:crypto';
 import * as zlib from 'node:zlib';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as monitor from './monitor.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2408,6 +2409,39 @@ app.post('/api/url-audit/run', async (req, res) => {
 });
 
 /* ============================================================
+   MONITOR · Disponibilidade (FASE 1, determinístico, sem IA)
+   - GET  /api/monitor/status  → estado atual + incidentes (consumível pelo painel)
+   - POST /api/monitor/check   → força uma verificação agora
+   - GET  /api/monitor/targets → lista de alvos monitorados
+   - PUT  /api/monitor/targets → substitui a lista de alvos
+============================================================ */
+app.get('/api/monitor/status', (req, res) => {
+  try { res.json(monitor.getStatus()); }
+  catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+});
+app.post('/api/monitor/check', async (req, res) => {
+  try {
+    const cycle = await monitor.runOnce({ manual: true });
+    res.json({ ok: true, cycle, status: monitor.getStatus() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+app.get('/api/monitor/targets', (req, res) => {
+  try { res.json({ ok: true, ...monitor.getTargets() }); }
+  catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+});
+app.put('/api/monitor/targets', (req, res) => {
+  try {
+    const targets = (req.body && req.body.targets) || req.body;
+    const saved = monitor.setTargets(targets);
+    res.json({ ok: true, ...saved });
+  } catch (e) {
+    res.status(400).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+
+/* ============================================================
    SPA fallback: qualquer rota não-API retorna index.html
 ============================================================ */
 app.use((req, res, next) => {
@@ -2438,8 +2472,29 @@ const server = app.listen(PORT, HOST, () => {
   console.log(linha(`Google IA  : ${hasK ? '🔑 ' + kp + ' (resumos IA)' : '— desligado (só heurística)'}`));
   console.log(linha(`Audits dir : audits/  ·  Backups dir : backups/`));
   console.log('╚' + box + '╝');
+
+  // FASE 1 — Monitor de disponibilidade (determinístico, sem IA).
+  // Roda no próprio processo do servidor: continua ativo mesmo com o
+  // navegador do proprietário fechado. Não toca no site monitorado.
+  try {
+    monitor.start();
+    const st = monitor.getStatus();
+    const loaded = monitor.getTargets().targets.filter((t) => t.enabled !== false).length;
+    console.log('[monitor] ativo · alvos:', loaded, '· intervalo:', st.monitor.intervalMs + 'ms', '· status em /api/monitor/status');
+  } catch (e) {
+    console.error('[monitor] falha ao iniciar:', String(e && e.message || e));
+  }
 });
 
 server.on('error', (err) => {
   console.error('[SERVER ERROR]', err);
 });
+
+// Encerramento limpo: para o loop do monitor para não deixar timers soltos.
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    try { monitor.stop(); } catch {}
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref?.();
+  });
+}

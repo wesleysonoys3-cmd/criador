@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  TiAgente Security · Serviço 24/7 (FASE 1)
+  Mantém o servidor Security (e o Monitor de Disponibilidade) sempre ativo,
+  reiniciando automaticamente após falhas ou reinício do Mac.
+
+  Instalar:
+    cp TiAgente-Security/launchd/com.tiagente.security.monitor.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tiagente.security.monitor.plist
+  Remover:
+    launchctl bootout gui/$(id -u)/com.tiagente.security.monitor
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.tiagente.security.monitor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/tiagosantos/Desktop/criador/TiAgente-Security/start.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/tiagosantos/Desktop/criador/TiAgente-Security</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/tiagosantos/Desktop/criador/TiAgente-Security/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/tiagosantos/Desktop/criador/TiAgente-Security/server.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>

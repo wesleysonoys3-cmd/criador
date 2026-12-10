@@ -1,0 +1,33 @@
+{
+  "updatedAt": "2026-12-10T00:00:00.000Z",
+  "_comment": "Alvos do Monitor de Disponibilidade (FASE 1). A API foi VERIFICADA (HTTP 200) em ajeitaai-api.onrender.com. O painel admin ainda não foi localizado em URL pública — mantido desativado até confirmação. Ajuste via PUT /api/monitor/targets ou editando este arquivo. Não coloque segredos aqui.",
+  "targets": [
+    {
+      "id": "ajeitaai-api-health",
+      "name": "Ajeita Aí · API /health",
+      "url": "https://ajeitaai-api.onrender.com/health",
+      "method": "GET",
+      "expectStatus": [200],
+      "expectJsonOk": true,
+      "enabled": true
+    },
+    {
+      "id": "ajeitaai-web",
+      "name": "Ajeita Aí · site público",
+      "url": "https://ajeitaai.onrender.com",
+      "method": "GET",
+      "expectStatus": [200],
+      "expectJsonOk": false,
+      "enabled": true
+    },
+    {
+      "id": "ajeitaai-admin",
+      "name": "Ajeita Aí · painel admin (URL a confirmar)",
+      "url": "https://ajeitaai-admin.onrender.com",
+      "method": "GET",
+      "expectStatus": [200],
+      "expectJsonOk": false,
+      "enabled": false
+    }
+  ]
+}

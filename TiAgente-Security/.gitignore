@@ -19,3 +19,8 @@ backups/*.zip
 *.swp
 .DS_Store
 server.log
+
+# Monitor (FASE 1) — estado/log runtime; targets.json é configuração versionada
+monitor/state.json
+monitor/state.json.tmp
+monitor/monitor.log

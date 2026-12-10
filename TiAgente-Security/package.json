@@ -9,8 +9,9 @@
     "dev": "./start.sh"
   },
   "dependencies": {
-    "express": "^5.2.1",
+    "cors": "^2.8.6",
     "dotenv": "^16.4.7",
-    "cors": "^2.8.6"
+    "express": "^5.2.1",
+    "nodemailer": "^10.6.6"
   }
 }
