@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="200" height="240" role="img" aria-label="Mascote TIAgente">
+  <defs>
+    <linearGradient id="ti-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2a54"/>
+      <stop offset="1" stop-color="#0d1732"/>
+    </linearGradient>
+    <linearGradient id="ti-visor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1226"/>
+      <stop offset="1" stop-color="#111d3d"/>
+    </linearGradient>
+    <linearGradient id="ti-eye" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7ef0ff"/>
+      <stop offset="0.5" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <radialGradient id="ti-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="ti-soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="ti-hard" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- halo -->
+  <circle cx="100" cy="118" r="86" fill="url(#ti-glow)"/>
+
+  <!-- antenna -->
+  <line x1="100" y1="34" x2="100" y2="52" stroke="#2f6fd0" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="100" cy="28" r="7.5" fill="#67e8f9" filter="url(#ti-hard)"/>
+
+  <!-- ears -->
+  <rect x="24" y="92" width="12" height="34" rx="6" fill="#132448" stroke="#2f6fd0" stroke-width="2"/>
+  <rect x="164" y="92" width="12" height="34" rx="6" fill="#132448" stroke="#2f6fd0" stroke-width="2"/>
+
+  <!-- head -->
+  <rect x="36" y="46" width="128" height="120" rx="34" fill="url(#ti-body)" stroke="#3b82f6" stroke-width="2.5"/>
+  <rect x="48" y="60" width="104" height="86" rx="26" fill="url(#ti-visor)" stroke="#1e3a8a" stroke-width="1.5"/>
+
+  <!-- eyes -->
+  <g filter="url(#ti-soft)">
+    <rect x="66" y="86" width="24" height="30" rx="12" fill="url(#ti-eye)"/>
+    <rect x="110" y="86" width="24" height="30" rx="12" fill="url(#ti-eye)"/>
+  </g>
+  <rect x="73" y="92" width="7" height="11" rx="3.5" fill="#eafaff" opacity="0.85"/>
+  <rect x="117" y="92" width="7" height="11" rx="3.5" fill="#eafaff" opacity="0.85"/>
+
+  <!-- smile -->
+  <path d="M84 126 q16 12 32 0" fill="none" stroke="#4cc9f0" stroke-width="3.2" stroke-linecap="round" opacity="0.9"/>
+
+  <!-- neck -->
+  <rect x="86" y="166" width="28" height="14" rx="6" fill="#132448" stroke="#2f6fd0" stroke-width="2"/>
+
+  <!-- body -->
+  <rect x="52" y="176" width="96" height="52" rx="22" fill="url(#ti-body)" stroke="#3b82f6" stroke-width="2.5"/>
+  <circle cx="100" cy="202" r="9" fill="#8b5cf6" filter="url(#ti-hard)"/>
+  <circle cx="100" cy="202" r="3.4" fill="#eafaff"/>
+</svg>

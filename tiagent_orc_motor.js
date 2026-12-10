@@ -23,6 +23,8 @@ import { validateCentralState, RC27_FASES } from './tiagent_orc_state_schema.js'
 import { rc28RunDecisionLoop, RC28_LOOP_VER } from './rc28_decision_loop.js';
 // RC29 Autonomy Core (camada ACIMA do RC28, aditiva, NÃO substitui)
 import * as RC29 from './rc29_autonomy_core.js';
+// FASE 3 · Central Intelligence Engine (cérebro central — consolida os motores)
+import * as CIE from './tiagent_cie.js';
 
 const PHASE_SEQUENCE = [
   'ANALYSIS', 'PLANNING', 'ARCHITECTURE',
@@ -98,6 +100,16 @@ export async function runAutonomousOrchestrator({ ws, session, userParts, autono
   if (_autoFlags.autoSeededByIntent === true) {
     try { session.__rc29AutoSeeded = { autoSeededByIntent: true, atMs: Date.now(), flags: Object.assign({}, _autoFlags) }; } catch {}
   }
+  // --- FASE 2 · aborto cooperativo: se a tarefa já foi cancelada, NÃO orquestrar.
+  const _tiTaskCancelled = (() => {
+    try {
+      const c = session && session.__task && session.__task._control;
+      return (c && c.cancelRequested === true) || (session && session.__hardCancel === true);
+    } catch { return false; }
+  })();
+  if (_tiTaskCancelled) {
+    return { handled: true, phase: 'CANCELLED', reason: 'task_cancelled_before_orchestration', cancelled: true, state: null };
+  }
   // --- (a) Extrair objetivo do userParts ---
   const objetivo = (Array.isArray(userParts) ? userParts : [])
     .filter(p => p && typeof p === 'object' && typeof p.text === 'string')
@@ -136,24 +148,35 @@ export async function runAutonomousOrchestrator({ ws, session, userParts, autono
   //  → cai no RC22 legado (chat puro de LLM sem plano de build automático).
   //  Garantia REGRA FUNDAMENTAL: "pergunta casual NÃO gera write_file/plano".
   // ==========================================================================
+  let _cieCls = null; // FASE 3 · intenção capturada para o trace do CIE
   {
     const _cls = (typeof Orch.classifyUserIntent === 'function')
       ? Orch.classifyUserIntent(objetivo, centralState)
       : { intent: 'SOLICITACAO_EXECUCAO', confidence: 0, shouldBuild: true, reason: 'classificador_nao_disponivel' };
+    _cieCls = _cls;
     if (session && typeof session === 'object') {
       try { session.__ti_etapa7 = Object.assign({}, _cls, { objetivoMensagem: String(objetivo||'').slice(0, 300), dt: Date.now() }); } catch {}
     }
-    if (_cls.shouldBuild !== true) {
-      return {
-        handled: false,
-        reason: 'ETAPA7_CHAT_ONLY__' + String(_cls.intent || 'INDEFINIDO') + '__' + String(_cls.reason || 'na'),
-        intent: _cls,
-        objetivoMensagem: objetivo,
-        projectSlug,
-        faseAnterior: centralState && centralState.faseGeral ? centralState.faseGeral : null,
-        etapa7Isolated: true
-      };
-    }
+  }
+
+  // ==========================================================================
+  //  FASE 3 · CENTRAL INTELLIGENCE ENGINE
+  //  O trace operacional (cie:thought) é emitido pelo PONTO COMUM no
+  //  server.js (gate ETAPA8), que cobre chat E build — evitando duplicação.
+  //  Aqui apenas reutilizamos a classificação (_cieCls) para o gate ETAPA7.
+  // ==========================================================================
+
+  // --- ETAPA 7 · GATE: se shouldBuild=false → cai no RC22 legado (chat puro) ---
+  if (_cieCls && _cieCls.shouldBuild !== true) {
+    return {
+      handled: false,
+      reason: 'ETAPA7_CHAT_ONLY__' + String(_cieCls.intent || 'INDEFINIDO') + '__' + String(_cieCls.reason || 'na'),
+      intent: _cieCls,
+      objetivoMensagem: objetivo,
+      projectSlug,
+      faseAnterior: centralState && centralState.faseGeral ? centralState.faseGeral : null,
+      etapa7Isolated: true
+    };
   }
 
   // ==========================================================================
@@ -294,6 +317,24 @@ export async function runAutonomousOrchestrator({ ws, session, userParts, autono
       hasCycle: cicloDetectado,
       tasksPreview: tasksPlano.slice(0, 6).map(t => ({ id: t.id, title: t.title, agent: t.agent, status: t.status, dependsOn: t.dependsOn }))
     });
+    // ========================================================================
+    //  FASE 4 · CIE · PLANNING ENGINE (PARTE 2 C / PARTE 5)
+    //  O cérebro central normaliza o plano (etapas + dependências + critérios)
+    //  de forma verificável e o publica para a interface operacional.
+    //  Delega a buildAutonomousTaskPlan+topoSortTasks (sem duplicar lógica).
+    // ========================================================================
+    try {
+      const _ciePlan = CIE.plan({
+        objective: objetivo,
+        requirements: centralState.requisitos,
+        projectSlug,
+        stack: centralState.tecnologias,
+        needsPersistence: centralState.needsPersistence === true
+      });
+      const _planThought = Object.assign({ v: CIE.CIE_VERSION, engines: CIE.CIE_ENGINES }, _ciePlan);
+      try { if (session && typeof session === 'object') session.__ciePlan = _planThought; } catch {}
+      _emitWsOrLog(ws, 'cie:plan', _planThought);
+    } catch {}
     _emitWsOrLog(ws, 'orch:phase', { fase: 'ARCHITECTURE', label: phaseLabel('ARCHITECTURE') });
   }
 
@@ -338,6 +379,10 @@ export async function runAutonomousOrchestrator({ ws, session, userParts, autono
   //  NÃO toca ANALYSIS/PLANNING/INTERNET bloqueado existentes.
   //  Se RC28 off → early return dentro do loop, zero overhead.
   // ============================================================
+  // FASE 2 · aborto cooperativo: não entrar no loop RC28 se cancelado.
+  if (session && session.__task && session.__task._control && session.__task._control.cancelRequested === true) {
+    return { handled: true, phase: 'CANCELLED', reason: 'task_cancelled_before_rc28', cancelled: true, state: centralState };
+  }
   try {
     const RC28_ENABLED_FROM_ENV = typeof globalThis.__RC28_ENABLED === 'boolean'
       ? globalThis.__RC28_ENABLED

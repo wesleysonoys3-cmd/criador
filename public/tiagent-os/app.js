@@ -1899,7 +1899,9 @@
     var field = form && form.querySelector("textarea[name=prompt]");
     var text = field ? field.value.replace(/^\s+|\s+$/g, "") : "";
     if (!text) { showNotice("Digite uma solicitação primeiro."); return; }
-    if (agentCurrentTask) { showNotice("Aguarde a tarefa atual terminar."); return; }
+    // FASE 1 (PARTE 3 do spec): nunca bloquear o envio por haver tarefa em andamento.
+    // Uma nova mensagem substitui a anterior (o backend aborta a execução corrente).
+    if (agentCurrentTask) { showNotice("Nova solicitação enviada. A tarefa anterior foi interrompida."); }
     agentWindowId = winId;
     agentCurrentTask = { prompt: text, started: new Date().toISOString() };
     agentCurrentText = "";
@@ -2094,7 +2096,8 @@
 
   function startNewAgentConversation(win) {
     if (!win) return;
-    if (agentCurrentTask) { showNotice("Aguarde a tarefa atual terminar."); return; }
+    // FASE 1 (PARTE 3 do spec): iniciar nova conversa não é bloqueado por tarefa em andamento.
+    if (agentCurrentTask) { showNotice("Nova conversa iniciada. A tarefa anterior foi interrompida."); }
     settings.agentSession = "";
     saveSettings();
     var output = document.getElementById("agent-output-" + win.id);

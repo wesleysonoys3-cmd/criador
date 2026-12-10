@@ -871,7 +871,10 @@ function setAgentState(next, extra = {}) {
   els.stopBtn.classList.toggle('hidden', !anyActive);
   els.pauseBtn.classList.toggle('hidden', next !== 'running');
   els.resumeBtn.classList.toggle('hidden', next !== 'paused');
-  els.sendBtn.disabled = next === 'running';
+  // FASE 1 (PARTE 3 do spec): o chat NUNCA fica bloqueado por uma execução em andamento.
+  // Enviar durante uma tarefa interrompe a execução anterior (backend: 'new_run_abort_old')
+  // e processa a nova mensagem, em vez de desabilitar o botão.
+  els.sendBtn.disabled = false;
   if (els.traePlayBtn) els.traePlayBtn.disabled = next === 'running';
   // Status chip
   if (next === 'running') {

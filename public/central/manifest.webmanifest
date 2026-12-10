@@ -1,0 +1,14 @@
+{
+  "name": "TIAgente OS · Central de Inteligência",
+  "short_name": "TIAgente",
+  "description": "Central profissional de inteligência artificial autônoma do TIAgente OS.",
+  "start_url": "/central/",
+  "scope": "/central/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070d1c",
+  "theme_color": "#070d1c",
+  "icons": [
+    { "src": "mascot.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

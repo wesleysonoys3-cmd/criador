@@ -46,6 +46,17 @@ function _emitWs(ws, type, payload) {
   try { if (ws && typeof ws.send === 'function') ws.send(JSON.stringify({ type, data: payload || {}, ts: Date.now() })); } catch {}
 }
 
+// FASE 2 · aborto cooperativo — o Task Orchestrator marca task._control.cancelRequested.
+// O loop RC28 deve encerrar SEM rodar mais nenhuma tarefa/LLM.
+function _isTaskCancelled(session) {
+  try {
+    const c = session && session.__task && session.__task._control;
+    if (c && c.cancelRequested === true) return true;
+    if (session && session.__hardCancel === true) return true;
+  } catch {}
+  return false;
+}
+
 function _mergeDecidePatchAndTrace(d, step, phaseFrom, phaseTo) {
   const trace = {
     action: d && d.action,
@@ -286,6 +297,15 @@ export async function rc28RunDecisionLoop(opts) {
 
   while (step < maxCycles) {
     step++;
+
+    // FASE 2 · aborto cooperativo: cancel da tarefa interrompe o loop ANTES de
+    // rodar qualquer nova tarefa/LLM (TESTE 5 do spec).
+    if (_isTaskCancelled(session)) {
+      _emitWs(ws, 'orch:phase', { fase: 'CANCELLED', label: '⛔ Cancelado', info: `RC28 interrompido por cancelamento do usuário no ciclo ${step}.` });
+      handledFinal = { handled: true, rc28: 'cancelled', steps: step, state: centralState, reason: 'task_cancelled_cooperative' };
+      break;
+    }
+
     const phaseBefore = centralState.faseGeral;
     const stateBeforeStep = centralState;
 
@@ -796,6 +816,8 @@ export async function rc28RunDecisionLoop(opts) {
 
 export async function _rc28RunSingleTask({ ws, session, projectDir, centralState, task, makeToolsFn, runLegacyAgentFn, maxCorrectionPasses, rc28Verbose, realVerifierFn }) {
   if (!task) return { ok: false, reason: 'tarefa_vazia', newState: centralState };
+  // FASE 2 · aborto cooperativo: não inicia execução se a tarefa foi cancelada.
+  if (_isTaskCancelled(session)) return { ok: false, reason: 'task_cancelled', cancelled: true, newState: centralState };
 
   try {
     const ctx = assignTaskContext(task, centralState);

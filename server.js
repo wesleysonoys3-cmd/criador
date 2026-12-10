@@ -37,6 +37,13 @@ import * as OrcFs from './tiagent_orc_fs.js';
 import * as OrcTests from './lib_tiagent_tests.js';
 import * as SecBridge from './integration_bridge.js';
 import { runAutonomousOrchestrator, autoCorrectionLoop } from './tiagent_orc_motor.js';
+import * as CIE from './tiagent_cie.js';
+import { buildToolRegistry } from './tiagent_tool_registry.js';
+import * as Agents from './tiagent_agents.js';
+import * as MemoryEngine from './tiagent_memory_engine.js';
+import { buildProviderRouter } from './tiagent_provider_router.js';
+import * as SecurityIntel from './tiagent_security_intel.js';
+import * as Proactive from './tiagent_proactive.js';
 import { rc28RunDecisionLoop, RC28_LOOP_VER } from './rc28_decision_loop.js';
 import { createBrowserAgent } from './browser_agent.mjs';
 import * as BtcMi from './btc_market/scheduler.js';
@@ -54,6 +61,8 @@ import * as YouTubeSvc from './youtube/service.js';
 import * as AnalyticsSvc from './analytics/service.js';
 import * as N8nSvc from './n8n/service.js';
 import FreelancerRoutes from './freelancer_routes.js';
+import * as TaskManager from './tiagent_task_manager.js';
+import { createOwnerAuthority } from './tiagent_owner_authority.js';
 const BTC_MI_DATA_DIR = path.resolve(process.cwd(), 'btc_market/data');
 const JOGOS_DATA_DIR = path.resolve(process.cwd(), 'jogos/data');
 const CURRICULOS_DATA_DIR = path.resolve(process.cwd(), 'curriculos/data');
@@ -149,6 +158,10 @@ function ensembleIsEnabled(override) {
 }
 const ENSEMBLE_ENABLED = ensembleIsEnabled();
 const ENSEMBLE_MODE = ENSEMBLE_ENABLED ? FREE_ENSEMBLE_MODE_RAW : 'off';
+// Orçamento curto por cabeça do ensemble: se as 2 cabeças não responderem rápido,
+// o ensemble falha rápido e o roteador de resiliência já existente faz failover
+// para o próximo provedor (ex.: groq) — evita o chat travar com "Trabalhando…".
+const ENSEMBLE_HEAD_TIMEOUT_MS = Math.max(2000, parseInt(process.env.ENSEMBLE_HEAD_TIMEOUT_MS || '12000', 10) || 12000);
 
 // ==========================================================================
 //  RC22  MULTI-IA PROVIDERS (Cerebras · Mistral · OpenRouter/DeepSeek Free · DeepSeek Oficial)
@@ -2018,10 +2031,10 @@ app.post('/api/tinave/ai', async (req, res) => {
     return res.status(500).json({ ok: false, error: String((e && e.message) || e) });
   }
 });
-/* Porta de entrada do sistema: o TIAgente OS (área de trabalho) é a primeira
-   tela. A SPA com as telas dos módulos continua acessível em /index.html e é
-   carregada dentro das janelas do próprio OS — deixou de ser a abertura. */
-app.get('/', (req, res) => res.redirect('/tiagent-os/'));
+/* Porta de entrada do sistema: a Central de Inteligência do TIAgente OS é a
+   primeira tela (menu lateral + cabeçalho + missões + chat). As interfaces
+   anteriores continuam acessíveis: /tiagent-os/ (desktop OS) e /index.html (IDE). */
+app.get('/', (req, res) => res.redirect('/central/'));
 app.use('/', express.static(path.join(__dirname, 'public')));
 // Módulo isolado de freelancer (Firestore + WhatsApp + portal do contratante)
 app.use('/api/freelance', FreelancerRoutes);
@@ -3121,6 +3134,51 @@ const TOOL_DECLARATIONS = [
   },
 ];
 
+// ============================================================================
+//  FASE 6 · TOOL REGISTRY (PARTE 7) — enriquece TOOL_DECLARATIONS com metadados
+//  reais (capacidades/permissões/limitações) e calcula a DISPONIBILIDADE a
+//  partir do contexto de runtime. O agente consulta o registry antes de
+//  prometer uma operação ("não afirmar acesso à internet se não houver
+//  ferramenta funcional").
+// ============================================================================
+function _toolRegistryContext() {
+  return {
+    internet: { enabled: NET_OUT_ENABLED, webSearch: NET_OUT_TOOL_WEB_SEARCH, webFetch: NET_OUT_TOOL_WEB_FETCH, authMode: NET_OUT_AUTH_MODE },
+    browser: { backend: (__BROWSER_AGENT && __BROWSER_AGENT.backend) || 'indisponivel', available: !!(__BROWSER_AGENT && __BROWSER_AGENT.backend) },
+    n8n: { configured: !!(process.env.N8N_BASE_URL && process.env.N8N_API_KEY) },
+    security: { available: true, reason: 'servico_security_local_3400' },
+    shell: { enabled: true },
+    ownerAuthority: { credentialConfigured: (typeof OwnerAuthority !== 'undefined' && OwnerAuthority) ? OwnerAuthority.hasCredential() : false },
+  };
+}
+function getToolRegistry() {
+  return buildToolRegistry({ declarations: TOOL_DECLARATIONS, context: _toolRegistryContext() });
+}
+
+// ============================================================================
+//  PARTE 12 · AI PROVIDER ROUTER — registro auditável + política de roteamento.
+//  Reutiliza a ordem/credenciais/resiliência JÁ existentes (não duplica rede).
+// ============================================================================
+function getProviderRouter() {
+  const now = Date.now();
+  const order = AI_PROVIDER_ORDER_RAW.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  const providers = {};
+  const cooldowns = {};
+  const toolCapable = {};
+  for (const name of Object.keys(PROVIDER_INFO)) {
+    let model = null;
+    try { const ep = providerEndpoint(name, null); model = (ep && ep.bodyModel) || null; } catch { model = null; }
+    if (!model) model = name === 'gemini' ? GOOGLE_MODEL : null;
+    providers[name] = { label: PROVIDER_INFO[name].label || name, usable: providerIsUsable(name), model };
+    const st = aiResilienceGetStatus(name, now);
+    cooldowns[name] = { inCooldown: st.inCooldown, remainingMs: st.remainingMs, lastError: st.lastError };
+    // Gemini usa functionDeclarations nativo; demais passam por normalizeToolsForGroq.
+    toolCapable[name] = true;
+  }
+  return buildProviderRouter({ order, providers, cooldowns, toolCapable, timeoutMs: AI_PROVIDER_TIMEOUT_MS });
+}
+
+
 const SYSTEM_INSTRUCTION = (opts = {}) => {
   const modo = opts.mode === 'interactive'
     ? `=== MODO INTERATIVO (não-SOLO) ===
@@ -3502,6 +3560,7 @@ async function _openAICompatStream(provider, contents, system, onChunk, extra = 
 async function genAIStream(contents, system, onChunk, extra = {}) {
   const rawModel = extra.model || GOOGLE_MODEL;
   const model = _safeGeminiModel(rawModel);
+  const headTimeoutMs = Number.isFinite(extra.timeoutMs) && extra.timeoutMs > 0 ? extra.timeoutMs : AI_PROVIDER_TIMEOUT_MS;
   const url = `https://generativelanguage.googleapis.com/${API_VERSION}/models/${model}:streamGenerateContent?key=${GOOGLE_API_KEY}&alt=sse`;
   const body = {
     contents,
@@ -3512,7 +3571,7 @@ async function genAIStream(contents, system, onChunk, extra = {}) {
   if (extra.toolConfig) body.toolConfig = extra.toolConfig;
 
   let retries = 0;
-  const maxRetries = 2;
+  const maxRetries = Number.isFinite(extra.maxRetries) ? Math.max(0, extra.maxRetries) : 2;
   let lastErr = null;
 
   while (retries <= maxRetries) {
@@ -3521,7 +3580,7 @@ async function genAIStream(contents, system, onChunk, extra = {}) {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(AI_PROVIDER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(headTimeoutMs),
       });
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
@@ -3731,8 +3790,8 @@ async function _callEnsembleGeminiOnly(session, contents, system, onChunk, extra
   const head1Msg = (p) => onChunk && onChunk({ _provider: 'gemini-a', ...p });
   const head2Msg = (p) => onChunk && onChunk({ _provider: 'gemini-b', ...p });
   let out1 = null, out2 = null, err1 = null, err2 = null;
-  const extraA = { ...extra, model: FREE_MODEL_A };
-  const extraB = { ...extra, model: FREE_MODEL_B };
+  const extraA = { ...extra, model: FREE_MODEL_A, timeoutMs: ENSEMBLE_HEAD_TIMEOUT_MS, maxRetries: 0 };
+  const extraB = { ...extra, model: FREE_MODEL_B, timeoutMs: ENSEMBLE_HEAD_TIMEOUT_MS, maxRetries: 0 };
   await Promise.allSettled([
     genAIStream(contents, system, head1Msg, extraA).then(r => (out1 = r)).catch(e => { err1 = e; }),
     genAIStream(contents, system, head2Msg, extraB).then(r => (out2 = r)).catch(e => { err2 = e; }),
@@ -3842,6 +3901,128 @@ function setState(ws, session, state, extra = {}) {
   session.state = state;
   emit(ws, 'agent:state', Object.assign({ state, mode: session.mode, model: session.model, project: session.project || DEFAULT_PROJECT }, extra));
 }
+
+/* ==========================================================================
+ *  FASE 2 · TASK MANAGER (Task Orchestrator) — PARTE 4 do spec
+ *  Cada mensagem do chat vira uma TAREFA independente com contexto próprio.
+ *  O chat NUNCA fica bloqueado por causa de uma tarefa (PARTE 3).
+ *  - scheduler com concorrência por sessão + lock de build por projeto;
+ *  - cancelamento/pausa cooperativos POR TAREFA;
+ *  - persistência atômica + recuperação após restart.
+ * ==========================================================================*/
+const TASK_STORE_DIR = path.resolve(process.env.TIAGENT_TASKS_DIR || path.join(process.cwd(), '.tiagent_tasks'));
+const TASK_ACTIVE_STATES = new Set(['IDLE', 'THINKING', 'PLANNING', 'RUNNING', 'WAITING_PERMISSION', 'PAUSED']);
+
+function _tiagentClassifyTaskKind(text) {
+  const t = String(text || '').trim();
+  if (!t) return 'chat';
+  try {
+    if (typeof Orch.classifyUserIntent === 'function') {
+      const cls = Orch.classifyUserIntent(t, null);
+      if (cls && cls.shouldBuild === true && /BUILD|IMPLEMENTACAO|EXECUCAO/i.test(String(cls.intent || ''))) return 'build';
+    }
+  } catch {}
+  return 'chat';
+}
+
+// Contexto ISOLADO de execução da tarefa. Compartilha leitura com a sessão-base
+// (Object.create) mas tem `contents`/`history`/flags próprios, de forma que uma
+// tarefa antiga NUNCA captura o contexto de novas mensagens.
+function makeTaskContext(baseSession, task) {
+  const ctx = Object.create(baseSession);
+  ctx.contents = [];
+  ctx.history = [];
+  ctx.abortRequested = false;
+  ctx.pauseRequested = false;
+  ctx.pauseResolver = null;
+  ctx.state = STATE_IDLE;
+  ctx.taskId = task.id;
+  ctx.__task = task;
+  return ctx;
+}
+
+function _extractLastModelText(ctx) {
+  try {
+    const c = Array.isArray(ctx.contents) ? ctx.contents : [];
+    for (let i = c.length - 1; i >= 0; i--) {
+      const e = c[i];
+      if (e && e.role === 'model' && Array.isArray(e.parts)) {
+        const txt = e.parts.filter(p => p && typeof p.text === 'string').map(p => p.text).join('\n').trim();
+        if (txt) return txt.slice(0, 4000);
+      }
+    }
+  } catch {}
+  return null;
+}
+
+// Executor de UMA tarefa (acionado pelo scheduler quando há vaga).
+async function _tiagentRunTask(task) {
+  const base = sessions.get(task.sessionId);
+  if (!base) { TaskManager.failTask(task.id, 'sessão inexistente'); TaskManager._schedule(); return; }
+  const ws = base.ws || null;
+  const ctx = makeTaskContext(base, task);
+  TaskManager.attachContext(task.id, ctx);
+  TaskManager.setTaskState(task.id, TaskManager.TASK_STATES.THINKING, { reason: 'scheduler_start' });
+  try {
+    if (TaskManager.isCancelRequested(task.id)) throw Object.assign(new Error('cancelada antes de iniciar'), { code: 'CANCELLED' });
+    await runAgentLoop(ws, ctx, Array.isArray(task._userParts) ? task._userParts : []);
+    if (TaskManager.isCancelRequested(task.id)) {
+      TaskManager.setTaskState(task.id, TaskManager.TASK_STATES.CANCELLED, { reason: 'cancelled' });
+    } else {
+      TaskManager.completeTask(task.id, { text: _extractLastModelText(ctx), writes: Number(ctx._lastRunWrites || 0) });
+    }
+  } catch (e) {
+    if (TaskManager.isCancelRequested(task.id)) {
+      TaskManager.setTaskState(task.id, TaskManager.TASK_STATES.CANCELLED, { reason: 'cancelled' });
+    } else if (e && e.code === 'CANCELLED') {
+      TaskManager.setTaskState(task.id, TaskManager.TASK_STATES.CANCELLED, { reason: 'cancelled_pre_start' });
+    } else {
+      TaskManager.failTask(task.id, e);
+    }
+  } finally {
+    TaskManager.attachContext(task.id, null);
+    task._starting = false;
+    task._userParts = null;
+    TaskManager._schedule();
+  }
+}
+
+function _tiagentEmitTaskEvent(ev = {}) {
+  try {
+    const task = ev.task;
+    const target = ev.ws || (task && sessions.get(task.sessionId) ? sessions.get(task.sessionId).ws : null);
+    if (ev.event) emit(target, ev.event, Object.assign({ id: task && task.id }, ev.data || {}));
+  } catch {}
+}
+
+TaskManager.init({ baseDir: TASK_STORE_DIR });
+TaskManager.configure({
+  onStart: (task) => { _tiagentRunTask(task).catch(err => { try { TaskManager.failTask(task.id, err); } catch {} }); },
+  onEvent: _tiagentEmitTaskEvent,
+  wsResolver: (sessionId) => { const s = sessions.get(sessionId); return s && s.ws ? s.ws : null; },
+});
+TaskManager.recoverAfterRestart()
+  .then(r => { if (r && (r.recovered || r.loaded)) console.log('[FASE2 TaskManager] recuperação pós-restart · loaded=' + r.loaded + ' recovered=' + r.recovered); })
+  .catch(() => {});
+
+/* ==========================================================================
+ *  FASE 5 · OWNER AUTHORITY SYSTEM (PARTE 6 do spec)
+ *  Autorização do proprietário por senha (hash scrypt) com escopos, limites,
+ *  revogação e histórico. Credencial inicial via env OWNER_AUTHORITY_PASSWORD
+ *  (NUNCA em código/prompt/frontend/log). Sem env → fica "não configurada" e
+ *  toda autorização é recusada (fail-closed) até o proprietário configurar.
+ * ========================================================================== */
+const OWNER_AUTHORITY_DIR = path.resolve(process.env.TIAGENT_AUTHORITY_DIR || path.join(process.cwd(), 'tiagent_authority'));
+function _ownerBroadcast(type, data) {
+  try {
+    if (typeof wss !== 'undefined' && wss && wss.clients) {
+      const payload = JSON.stringify({ type, data, ts: Date.now() });
+      for (const c of wss.clients) { try { if (c && c.readyState === 1) c.send(payload); } catch (_) {} }
+    }
+  } catch (_) {}
+}
+const OwnerAuthority = createOwnerAuthority({ dataDir: OWNER_AUTHORITY_DIR, emit: _ownerBroadcast, log: (m) => console.log(m) });
+try { OwnerAuthority.init({ envPassword: process.env.OWNER_AUTHORITY_PASSWORD || null }); } catch (eOwn) { console.warn('[OWNER_AUTH] init falhou:', eOwn && eOwn.message || eOwn); }
 
 /* ===== FASE 5 · Métricas de IA (somente valores MEDIDOS, sem estimativas) ===== */
 const brainMetrics = {
@@ -4760,6 +4941,39 @@ async function runAgentLoopLegacyOriginal(ws, session, userParts, opts = {}) {
     session.pauseResolver = null;
   }
   // =============================================================================
+  // ===== FASE 2 · CONTROLE COOPERATIVO STICKY (Task Orchestrator) =============
+  //  PROBLEMA: este loop reseta abortRequested/pauseRequested internamente
+  //  (linhas ~5050 e ~5708), apagando o cancel/pause vindo do TaskManager.
+  //  SOLUÇÃO: instala propriedades VIVAS que ORam o flag sticky da tarefa
+  //  (session.__task._control.cancelRequested / pauseRequested) ao valor interno.
+  //  → cancel/pause emitidos pelo Task Orchestrator NÃO são apagados, e o loop
+  //    legado para no próximo ponto de checagem (interrupção controlada).
+  //  Sessões sem __task (chat direto/fail-safe) mantêm comportamento 100% igual.
+  // =============================================================================
+  try {
+    if (session && typeof session === 'object' && !Object.getOwnPropertyDescriptor(session, '__tiStickyInstalled')) {
+      let _tiAbort = session.abortRequested === true;
+      let _tiPause = session.pauseRequested === true;
+      Object.defineProperty(session, '__tiStickyInstalled', { value: true, enumerable: false, configurable: true });
+      Object.defineProperty(session, 'abortRequested', {
+        configurable: true, enumerable: true,
+        get() {
+          const c = session.__task && session.__task._control;
+          return _tiAbort === true || (c && c.cancelRequested === true);
+        },
+        set(v) { _tiAbort = !!v; }
+      });
+      Object.defineProperty(session, 'pauseRequested', {
+        configurable: true, enumerable: true,
+        get() {
+          const c = session.__task && session.__task._control;
+          return _tiPause === true || (c && c.pauseRequested === true);
+        },
+        set(v) { _tiPause = !!v; }
+      });
+    }
+  } catch {}
+  // =============================================================================
 
   // ============================================================================
   // RC22  ORQUESTRAÇÃO PIPELINE 3-IA (Arquiteta → Desenvolvedora → QA)
@@ -5665,6 +5879,79 @@ async function runAgentLoop(ws, session, userParts) {
           chatPuro: cls.shouldBuild !== true
         });
       } catch {}
+      // ======================================================================
+      //  FASE 3 · CENTRAL INTELLIGENCE ENGINE — trace operacional (PARTE 2)
+      //  Emitido no PONTO COMUM (antes de RC22 legacy e RC27 autônomo) para
+      //  TODA interação → alimenta o indicador de raciocínio/planejamento da
+      //  interface (PARTE 13). Intent + justificativa resumida + próximo passo.
+      //  Não expõe pensamento privado; apenas o que o usuário deve receber.
+      // ======================================================================
+      try {
+        const _reqs = (typeof Orch.extractGoalRequirements === 'function')
+          ? Orch.extractGoalRequirements({ objetivo: plainText })
+          : null;
+        // FASE 7 · MULTI-AGENT (PARTE 8): o cérebro central escolhe os agentes
+        // a partir da intenção/requisitos REAIS, filtrando pelas ferramentas
+        // realmente disponíveis (Tool Registry). Não cria agentes fictícios.
+        let _delegation = null;
+        try {
+          _delegation = Agents.delegate({
+            objective: plainText,
+            intent: { intent: cls.intent, confidence: cls.confidence, shouldBuild: cls.shouldBuild === true },
+            requirements: _reqs,
+            registry: getToolRegistry()
+          });
+        } catch { _delegation = null; }
+        // FASE 8 · MEMORY ENGINE (PARTE 10): o cérebro recupera memória
+        // relevante ISOLADA por projeto (nunca mistura projetos/tarefas).
+        let _memory = null;
+        try {
+          _memory = MemoryEngine.recall({
+            objective: plainText,
+            project: (session && session.project) || DEFAULT_PROJECT,
+            types: ['preferencias', 'projetos', 'conhecimento', 'tarefas', 'resultados', 'erros', 'configuracoes'],
+            limit: 6,
+          });
+        } catch { _memory = null; }
+        // PARTE 9 · SECURITY INTELLIGENCE: compreende pedidos LEGÍTIMOS de
+        // segurança (não recusa por conter "pentest"/"vulnerabilidade") e decide
+        // se exige autorização do proprietário (testes ativos).
+        let _security = null;
+        try {
+          _security = SecurityIntel.analyze({
+            objective: plainText,
+            project: (session && session.project) || DEFAULT_PROJECT,
+            toolRegistry: getToolRegistry()
+          });
+          if (_security && _security.isSecurity !== true) _security = null;
+        } catch { _security = null; }
+        // PARTE 12 · AI PROVIDER ROUTER: seleção verificável de provedor/modelo
+        // por tarefa (não troca silenciosamente; informa alternativas/cooldown).
+        let _provider = null;
+        try {
+          _provider = getProviderRouter().route({
+            task: cls.shouldBuild === true ? 'code' : 'chat',
+            requiresTools: cls.shouldBuild === true
+          });
+        } catch { _provider = null; }
+        const _thought = {
+          intent: {
+            name: cls.intent || null,
+            confidence: typeof cls.confidence === 'number' ? cls.confidence : null,
+            shouldBuild: cls.shouldBuild === true,
+            reason: cls.reason || null
+          },
+          reasoning: CIE.reason({ objective: plainText, intent: { intent: cls.intent, confidence: cls.confidence, shouldBuild: cls.shouldBuild === true, requirements: _reqs } }),
+          delegation: _delegation,
+          memory: _memory ? { count: _memory.count, byType: _memory.byType, permanent: _memory.permanent, items: _memory.items } : null,
+          security: _security,
+          provider: _provider,
+          engines: CIE.CIE_ENGINES,
+          v: CIE.CIE_VERSION
+        };
+        try { session.__cieThought = _thought; } catch {}
+        emit(ws, 'cie:thought', _thought);
+      } catch (cieErr) { /* trace é opcional; nunca bloqueia o fluxo */ }
       if (cls.shouldBuild !== true) {
         const razao = 'ETAPA8_CHAT_PURO__' + String(cls.intent || 'INDEF') + '__' + String(cls.reason || 'na');
         console.log('[ETAPA8 Gate] shouldBuild=false · ' + razao + ' · project=' + (session && session.project ? session.project : 'default'));
@@ -8024,6 +8311,7 @@ wss.on('connection', (ws) => {
       lastRequestedProject = initialProject;
       // FASE 4 · associar a conexão WS à sessão/projeto (para broadcast direcionado)
       ws.sessionId = sessionId; ws.project = sess.project;
+      sess.ws = ws; // FASE 2 · roteamento de eventos de tarefas para esta conexão
       // UNIFY_CONV: tenta restaurar conversation_memory.jsonl do projeto para a sessão nova
       await _unifiedMaybeRestoreSessionContents(sess, { force: false });
       emit(ws, 'session:ready', { id: sessionId, project: sess.project, convRestored: !!sess.__convRestoredFromDisk || false });
@@ -8052,6 +8340,7 @@ wss.on('connection', (ws) => {
       lastRequestedProject = sess.project;
       // FASE 4 · associar a conexão WS à sessão/projeto
       ws.sessionId = sessionId; ws.project = sess.project;
+      sess.ws = ws; // FASE 2 · roteamento de eventos de tarefas para esta conexão
       // UNIFY_CONV: se sessão NÃO existia antes (reiniciou?), restaurar conversation_memory do projeto
       if (!existingOk || !Array.isArray(sess.contents) || sess.contents.length === 0) {
         await _unifiedMaybeRestoreSessionContents(sess, { force: !existingOk });
@@ -8066,6 +8355,7 @@ wss.on('connection', (ws) => {
     }
 
     const session = getSession(sessionId);
+    session.ws = ws; // FASE 2 · manter a conexão atual associada à sessão (roteamento de tarefas)
 
     if (msg.type === 'project:list') {
       const projects = await listProjects();
@@ -8152,6 +8442,12 @@ wss.on('connection', (ws) => {
       if (typeof session.pauseResolver === 'function') session.pauseResolver();
       session.pauseRequested = false;
       setState(ws, session, STATE_STOPPED, { reason: 'user_stop' });
+      // FASE 2 · cancela a tarefa-alvo (msg.taskId) ou todas as tarefas ativas da sessão.
+      try {
+        const list = TaskManager.listTasks(session.id).filter(t => TASK_ACTIVE_STATES.has(t.state));
+        const target = msg.taskId ? list.filter(t => t.id === msg.taskId) : list;
+        for (const t of target) TaskManager.requestCancel(t.id, { reason: 'user_stop' });
+      } catch {}
       return;
     }
     if (msg.type === 'agent:pause') {
@@ -8159,6 +8455,12 @@ wss.on('connection', (ws) => {
         session.pauseRequested = true;
         setState(ws, session, STATE_PAUSED, { reason: 'user_pause' });
       }
+      // FASE 2 · pausa cooperativa por tarefa.
+      try {
+        const list = TaskManager.listTasks(session.id).filter(t => ['THINKING', 'PLANNING', 'RUNNING'].includes(t.state));
+        const target = msg.taskId ? list.filter(t => t.id === msg.taskId) : list;
+        for (const t of target) TaskManager.requestPause(t.id);
+      } catch {}
       return;
     }
     if (msg.type === 'agent:resume') {
@@ -8171,6 +8473,12 @@ wss.on('connection', (ws) => {
         }
         setState(ws, session, STATE_RUNNING, { reason: 'user_resume' });
       }
+      // FASE 2 · retoma tarefas pausadas (alvo específico ou todas).
+      try {
+        const list = TaskManager.listTasks(session.id).filter(t => t.state === 'PAUSED');
+        const target = msg.taskId ? list.filter(t => t.id === msg.taskId) : list;
+        for (const t of target) TaskManager.requestResume(t.id);
+      } catch {}
       return;
     }
     if (msg.type === 'agent:confirm') {
@@ -8178,6 +8486,182 @@ wss.on('connection', (ws) => {
         session.pauseResolver();
         setState(ws, session, STATE_RUNNING, { reason: 'user_confirmed' });
       }
+      return;
+    }
+
+    // ===== FASE 2 · API de TAREFAS via WebSocket (Task Orchestrator) =====
+    if (msg.type === 'task:list') {
+      emit(ws, 'task:list', { tasks: TaskManager.listTasks(session.id), snapshot: TaskManager.snapshot() });
+      return;
+    }
+    if (msg.type === 'task:get') {
+      const t = msg.taskId ? TaskManager.getTask(String(msg.taskId)) : null;
+      emit(ws, 'task:get', { task: t ? TaskManager.publicView(t) : null });
+      return;
+    }
+    if (msg.type === 'task:cancel') {
+      const t = msg.taskId ? TaskManager.getTask(String(msg.taskId)) : null;
+      if (t) { TaskManager.requestCancel(t.id, { reason: 'user_cancel' }); emit(ws, 'task:cancelled', { id: t.id }); }
+      else emit(ws, 'error', { message: 'Tarefa não encontrada' });
+      return;
+    }
+    if (msg.type === 'task:pause') {
+      const t = msg.taskId ? TaskManager.getTask(String(msg.taskId)) : null;
+      if (t) TaskManager.requestPause(t.id);
+      return;
+    }
+    if (msg.type === 'task:resume') {
+      const t = msg.taskId ? TaskManager.getTask(String(msg.taskId)) : null;
+      if (t) TaskManager.requestResume(t.id);
+      return;
+    }
+
+    // ===== FASE 5 · OWNER AUTHORITY (PARTE 6) — autenticação no BACKEND =====
+    // A senha chega por WS e é verificada AQUI (nunca no frontend). Nunca logada.
+    if (msg.type === 'owner:status') {
+      emit(ws, 'owner:status', { status: OwnerAuthority.status(), limits: OwnerAuthority.getLimits() });
+      return;
+    }
+    if (msg.type === 'owner:request') {
+      const req = OwnerAuthority.requestAuthorization({
+        taskId: msg.taskId || null,
+        operation: msg.operation || 'operacao_generica',
+        domain: msg.domain || null,
+        project: msg.project || (session && session.project) || null,
+        risk: msg.risk || 'high',
+        reason: msg.reason || '',
+        resources: Array.isArray(msg.resources) ? msg.resources : []
+      });
+      emit(ws, 'owner:request_created', { request: { id: req.id, taskId: req.taskId, operation: req.operation, domain: req.domain, project: req.project, risk: req.risk, reason: req.reason, expiresAt: req.expiresAt }, credentialConfigured: OwnerAuthority.hasCredential() });
+      return;
+    }
+    if (msg.type === 'owner:authorize') {
+      // NÃO logar msg.password
+      const r = OwnerAuthority.grant({ requestId: msg.requestId || null, password: msg.password, scope: msg.scope || null, ttlMs: msg.ttlMs || null });
+      emit(ws, 'owner:authorize_result', { ok: r.ok === true, reason: r.reason || null, grant: r.grant || null, remaining: r.remaining || null, retryAfterMs: r.retryAfterMs || null });
+      return;
+    }
+    if (msg.type === 'owner:deny') {
+      OwnerAuthority.deny({ requestId: msg.requestId || null, reason: msg.reason || 'negado_pelo_proprietario' });
+      emit(ws, 'owner:deny_result', { ok: true, requestId: msg.requestId || null });
+      return;
+    }
+    if (msg.type === 'owner:list') {
+      emit(ws, 'owner:list', { grants: OwnerAuthority.listGrants({ includeExpired: msg.includeExpired === true }), pending: OwnerAuthority.getPending() });
+      return;
+    }
+    if (msg.type === 'owner:history') {
+      emit(ws, 'owner:history', { history: OwnerAuthority.getHistory({ limit: msg.limit || 100 }) });
+      return;
+    }
+    if (msg.type === 'owner:revoke') {
+      const r = msg.grantId ? OwnerAuthority.revokeGrant(String(msg.grantId)) : (msg.taskId ? OwnerAuthority.revokeTask(String(msg.taskId)) : { ok: false, reason: 'alvo_nao_informado' });
+      emit(ws, 'owner:revoke_result', Object.assign({ ok: r.ok === true }, r, { grants: OwnerAuthority.listGrants() }));
+      return;
+    }
+    if (msg.type === 'owner:set_credential') {
+      // NÃO logar senhas
+      const r = OwnerAuthority.setCredential(msg.newPassword, msg.currentPassword);
+      emit(ws, 'owner:set_credential_result', { ok: r.ok === true, reason: r.reason || null, credentialConfigured: OwnerAuthority.hasCredential() });
+      return;
+    }
+    if (msg.type === 'owner:limits') {
+      const r = OwnerAuthority.setLimits(msg.limits || {});
+      emit(ws, 'owner:limits_result', { ok: r.ok === true, limits: r.limits || OwnerAuthority.getLimits() });
+      return;
+    }
+
+    // ===== FASE 6 · TOOL REGISTRY (PARTE 7) — ferramentas realmente disponíveis =====
+    if (msg.type === 'tools:list') {
+      const reg = getToolRegistry();
+      emit(ws, 'tools:list', { registry: reg.list(), available: reg.listAvailable(), unavailable: reg.listUnavailable(), stats: reg.stats() });
+      return;
+    }
+
+    // ===== FASE 7 · MULTI-AGENT SYSTEM (PARTE 8) — agentes especializados =====
+    if (msg.type === 'agents:list') {
+      const reg = getToolRegistry();
+      const list = Agents.listAgents().map(a => Object.assign({}, a, { toolsAvailability: Agents.toolsAvailableFor(a.id, reg) }));
+      emit(ws, 'agents:list', { version: Agents.AGENTS_VERSION, agents: list, ids: Agents.AGENT_IDS });
+      return;
+    }
+    if (msg.type === 'agents:delegate') {
+      const reg = getToolRegistry();
+      const cls = msg.text && typeof Orch.classifyUserIntent === 'function' ? Orch.classifyUserIntent(String(msg.text), null) : null;
+      const reqs = msg.text && typeof Orch.extractGoalRequirements === 'function' ? Orch.extractGoalRequirements({ objetivo: String(msg.text) }) : null;
+      const delegation = Agents.delegate({
+        objective: String(msg.text || ''),
+        intent: cls ? { intent: cls.intent, confidence: cls.confidence, shouldBuild: cls.shouldBuild === true } : (msg.intent || null),
+        requirements: reqs,
+        registry: reg
+      });
+      emit(ws, 'agents:delegation', delegation);
+      return;
+    }
+
+    // ===== FASE 8 · MEMORY ENGINE (PARTE 10) — memória integrada ao cérebro =====
+    if (msg.type === 'memory:types') {
+      emit(ws, 'memory:types', { version: MemoryEngine.MEMORY_ENGINE_VERSION, types: MemoryEngine.types() });
+      return;
+    }
+    if (msg.type === 'memory:status') {
+      emit(ws, 'memory:status', { memory: MemoriaSvc.status(), types: MemoryEngine.types() });
+      return;
+    }
+    if (msg.type === 'memory:recall') {
+      const recall = MemoryEngine.recall({
+        objective: String(msg.query || msg.text || ''),
+        project: msg.project || (session && session.project) || DEFAULT_PROJECT,
+        types: Array.isArray(msg.types) ? msg.types : null,
+        limit: msg.limit || 10,
+      });
+      emit(ws, 'memory:recall', recall);
+      return;
+    }
+
+    // ===== PARTE 12 · AI PROVIDER ROUTER — provedores e roteamento =====
+    if (msg.type === 'providers:list') {
+      const r = getProviderRouter();
+      emit(ws, 'providers:list', { version: r.version, providers: r.list(), stats: r.stats() });
+      return;
+    }
+    if (msg.type === 'providers:route') {
+      const r = getProviderRouter();
+      emit(ws, 'providers:route', r.route({ task: msg.task || 'chat', requiresTools: msg.requiresTools === true, exclude: msg.exclude || [] }));
+      return;
+    }
+
+    // ===== PARTE 9 · SECURITY INTELLIGENCE — compreende pedidos legítimos =====
+    if (msg.type === 'security:analyze') {
+      const analysis = SecurityIntel.analyze({
+        objective: String(msg.text || msg.objective || ''),
+        project: msg.project || (session && session.project) || DEFAULT_PROJECT,
+        toolRegistry: getToolRegistry(),
+        ownerScope: msg.scope || null,
+      });
+      emit(ws, 'security:analyze', analysis);
+      return;
+    }
+
+    // ===== PARTE 11 · PROACTIVE INTELLIGENCE — sugestões a partir de sinais reais =====
+    if (msg.type === 'proactive:suggest') {
+      const project = msg.project || (session && session.project) || DEFAULT_PROJECT;
+      const memory = MemoryEngine.recall({ objective: '', project, limit: 40, track: false });
+      const reg = getToolRegistry();
+      const pr = getProviderRouter();
+      const suggestions = Proactive.analyze({
+        memory: memory || null,
+        tasks: (session && Array.isArray(session.tasks)) ? session.tasks : [],
+        signals: {
+          tools: { available: reg.listAvailable(), unavailable: reg.listUnavailable() },
+          n8n: { configured: !!(process.env.N8N_BASE_URL && process.env.N8N_API_KEY) },
+          browser: { available: !!(__BROWSER_AGENT && __BROWSER_AGENT.backend) },
+          owner: { credentialConfigured: OwnerAuthority.hasCredential() },
+          providers: pr.stats(),
+          internetEnabled: NET_OUT_ENABLED,
+        },
+      });
+      emit(ws, 'proactive:suggest', suggestions);
       return;
     }
 
@@ -8201,9 +8685,52 @@ wss.on('connection', (ws) => {
       session.lastActive = Date.now();
       // FASE 2 · aprendizagem: registrar correção/preferência explícita do usuário
       try { learnFromUserText(ws, session, msg.text); } catch {}
-      runAgentLoop(ws, session, userParts).catch(err => {
-        emit(ws, 'error', { message: err.message || 'Erro interno' });
-      });
+      // FASE 8 · MEMORY ENGINE (PARTE 10): memória de CONVERSA (tipo volátil,
+      // NÃO permanente) para solicitações substantivas — isola por projeto.
+      try {
+        if (_tiagentClassifyTaskKind(msg.text) === 'build') {
+          MemoryEngine.rememberConversation({
+            title: 'Solicitação: ' + String(msg.text || '').replace(/\s+/g, ' ').slice(0, 80),
+            summary: String(msg.text || '').slice(0, 600),
+            project: session.project || DEFAULT_PROJECT,
+            source: { origin: 'chat', ref: String(session.id || '').slice(0, 40) },
+            status: 'Pendente',
+          });
+        }
+      } catch {}
+      // FASE 2 · TASK ORCHESTRATOR (PARTE 3 + PARTE 4 do spec):
+      // A mensagem vira uma TAREFA INDEPENDENTE. O chat NUNCA fica bloqueado —
+      // novas mensagens criam NOVAS tarefas; a tarefa anterior NÃO é abortada.
+      try {
+        const kind = _tiagentClassifyTaskKind(msg.text);
+        const created = TaskManager.createTask({
+          sessionId: session.id,
+          project: session.project || DEFAULT_PROJECT,
+          objective: msg.text || '(sem texto)',
+          kind,
+          userParts,
+          limits: { maxSteps: MAX_STEPS },
+        });
+        if (created && created.duplicate) {
+          emit(ws, 'task:duplicate', { ofTaskId: created.task && created.task.id, objective: String(msg.text || '').slice(0, 200) });
+          return;
+        }
+        if (created && created.task) {
+          console.log('[FASE2 TaskManager] tarefa criada id=' + created.task.id + ' kind=' + kind + ' project=' + (session.project || DEFAULT_PROJECT));
+          const sched = TaskManager._schedule();
+          if (sched && sched.started === 0) {
+            emit(ws, 'task:queued', { id: created.task.id, reason: 'concurrency_limit' });
+          }
+        } else if (created && created.error) {
+          throw new Error(created.error);
+        }
+      } catch (eTask) {
+        // Fail-safe: se o Task Manager falhar, o chat NUNCA bloqueia — fluxo direto anterior.
+        console.warn('[FASE2 TaskManager] fallback fluxo direto:', (eTask && eTask.message) || eTask);
+        runAgentLoop(ws, session, userParts).catch(err => {
+          emit(ws, 'error', { message: err.message || 'Erro interno' });
+        });
+      }
     }
 
     if (msg.type === 'session:clear') {
@@ -8245,6 +8772,29 @@ if (!GOOGLE_API_KEY || GOOGLE_API_KEY.includes('sua_chave')) {
  *  regressão com /api/agent/* ou /api/status). Ponto de integração RC28:
  *  usa globalThis.REMOTE_EXECUTOR que também é exposto.
  * ==========================================================================*/
+/* ===== FASE 2 · API HTTP de TAREFAS (Task Orchestrator · observabilidade) ===== */
+app.get('/api/tasks', (req, res) => {
+  try {
+    const sessionId = req.query.session ? String(req.query.session) : null;
+    res.json({ ok: true, snapshot: TaskManager.snapshot(), tasks: TaskManager.listTasks(sessionId) });
+  } catch (e) { res.status(500).json({ ok: false, error: String((e && e.message) || e) }); }
+});
+app.get('/api/tasks/:id', (req, res) => {
+  try {
+    const t = TaskManager.getTask(String(req.params.id));
+    if (!t) return res.status(404).json({ ok: false, error: 'tarefa não encontrada' });
+    res.json({ ok: true, task: TaskManager.publicView(t) });
+  } catch (e) { res.status(500).json({ ok: false, error: String((e && e.message) || e) }); }
+});
+app.post('/api/tasks/:id/cancel', express.json(), (req, res) => {
+  try {
+    const t = TaskManager.getTask(String(req.params.id));
+    if (!t) return res.status(404).json({ ok: false, error: 'tarefa não encontrada' });
+    TaskManager.requestCancel(t.id, { reason: 'api_cancel' });
+    res.json({ ok: true, task: TaskManager.publicView(TaskManager.getTask(t.id)) });
+  } catch (e) { res.status(500).json({ ok: false, error: String((e && e.message) || e) }); }
+});
+
 app.get('/api/remote/agents', (req, res) => {
   try { res.json({ ok:true, agents: globalThis.REMOTE_EXECUTOR.listAgents() }); }
   catch (e) { res.status(500).json({ ok:false, error: String(e && e.message || e) }); }

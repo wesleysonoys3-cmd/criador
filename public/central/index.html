@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070d1c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TIAgente OS">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="mascot.svg">
+  <link rel="apple-touch-icon" href="mascot.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <title>TIAgente OS · Central de Inteligência</title>
+</head>
+<body>
+<div id="app" class="app" data-view="inicio">
+
+  <!-- ================= MENU LATERAL ================= -->
+  <aside id="sidebar" class="sidebar" aria-label="Menu principal">
+    <div class="side-brand">
+      <img class="mascot mascot-xs" src="mascot.svg" alt="">
+      <div class="side-brand-text"><strong>TIAgente OS</strong><span>Agente de IA Inteligente</span></div>
+      <button class="icon-btn side-collapse" type="button" data-action="toggle-sidebar" aria-label="Recolher menu" title="Recolher menu"></button>
+    </div>
+
+    <nav class="side-nav" id="side-nav" aria-label="Seções">
+      <button class="nav-item is-active" type="button" data-view="inicio" data-icon="home"><span class="ico" aria-hidden="true"></span><span class="label">Início</span></button>
+      <button class="nav-item" type="button" data-view="missoes" data-icon="flag"><span class="ico" aria-hidden="true"></span><span class="label">Missões</span></button>
+      <button class="nav-item" type="button" data-view="memoria" data-icon="brain"><span class="ico" aria-hidden="true"></span><span class="label">Memória</span></button>
+      <button class="nav-item" type="button" data-view="agentes" data-icon="users"><span class="ico" aria-hidden="true"></span><span class="label">Agentes</span></button>
+      <button class="nav-item" type="button" data-view="ferramentas" data-icon="wrench"><span class="ico" aria-hidden="true"></span><span class="label">Ferramentas</span></button>
+      <button class="nav-item" type="button" data-view="automacao" data-icon="bolt"><span class="ico" aria-hidden="true"></span><span class="label">Automação (n8n)</span></button>
+      <button class="nav-item" type="button" data-view="arquivos" data-icon="folder"><span class="ico" aria-hidden="true"></span><span class="label">Arquivos</span></button>
+      <button class="nav-item" type="button" data-view="monitoramento" data-icon="pulse"><span class="ico" aria-hidden="true"></span><span class="label">Monitoramento</span></button>
+      <button class="nav-item" type="button" data-view="config" data-icon="gear"><span class="ico" aria-hidden="true"></span><span class="label">Configurações</span></button>
+      <button class="nav-item" type="button" data-view="ajuda" data-icon="help"><span class="ico" aria-hidden="true"></span><span class="label">Ajuda</span></button>
+    </nav>
+
+    <section class="side-recent">
+      <h3>Missões recentes<button class="link-btn" type="button" data-action="goto-view" data-view="missoes">Ver todas →</button></h3>
+      <div id="recent-missions" class="recent-list"></div>
+    </section>
+
+    <div class="side-foot">
+      <div class="conn-row" id="conn-state">
+        <span class="dot"></span>
+        <div class="conn-text">
+          <b class="conn-label">Conectando…</b>
+          <small id="conn-sub">Verificando conexão…</small>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="main">
+    <!-- ================= CABEÇALHO ================= -->
+    <header class="topbar">
+      <button class="icon-btn menu-btn" type="button" data-action="toggle-sidebar" aria-label="Abrir menu"></button>
+      <div class="hello">
+        <img class="mascot mascot-sm" id="hello-mascot" src="mascot.svg" alt="Mascote TIAgente">
+        <div class="hello-text">
+          <div class="hello-title" id="hello-title">Olá! Eu sou o TIAgente!</div>
+          <div class="hello-sub" id="hello-sub">Entendo, planejo, executo e entrego resultados reais.</div>
+        </div>
+      </div>
+
+      <div class="chips" id="status-chips">
+        <span class="chip" data-chip="core"><span class="ico" data-icon="brain" aria-hidden="true"></span>Núcleo <b id="chip-core">—</b></span>
+        <span class="chip" data-chip="memory"><span class="ico" data-icon="chart" aria-hidden="true"></span>Memória <b id="chip-memory">—</b></span>
+        <span class="chip" data-chip="tools"><span class="ico" data-icon="wrench" aria-hidden="true"></span>Ferramentas <b id="chip-tools">—</b></span>
+        <span class="chip" data-chip="internet"><span class="ico" data-icon="globe" aria-hidden="true"></span>Internet <b id="chip-internet">—</b></span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="provider-chip" id="model-chip" title="Provedor e modelo de IA atual">
+          <span class="ico" data-icon="spark" aria-hidden="true"></span>
+          <span class="prov-text"><small>Provedor atual</small><b id="model-name">—</b></span>
+        </span>
+        <button class="icon-btn notif-btn" type="button" data-action="notifications" aria-label="Notificações"></button>
+        <button class="icon-btn profile-btn" type="button" data-action="session" aria-label="Sessão" title="Sessão atual"><span class="avatar" id="avatar">TI</span></button>
+        <button class="icon-btn inspector-btn" type="button" data-action="toggle-inspector" aria-label="Painel do agente"></button>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- ================= COLUNA CENTRAL ================= -->
+      <div class="workspace">
+
+        <!-- ================= CAMPO DE COMANDO ================= -->
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-row">
+            <span class="ico composer-ico" data-icon="spark" aria-hidden="true"></span>
+            <textarea id="prompt" name="prompt" rows="1" placeholder="Digite sua missão ou faça uma pergunta…" aria-label="Campo de comando"></textarea>
+            <button type="button" class="icon-btn" data-action="attach" title="Anexar arquivo" aria-label="Anexar arquivo"></button>
+            <input type="file" id="file-input" hidden multiple accept="image/*,.txt,.md,.json,.csv,.pdf">
+            <button type="button" class="icon-btn voice-btn" id="voice-btn" data-action="voice" title="Ditar por voz" aria-label="Ditar por voz" hidden></button>
+            <button type="submit" class="send-btn" id="send-btn" title="Enviar" aria-label="Enviar"></button>
+            <button type="button" class="stop-btn" id="stop-btn" data-action="mission-stop" title="Interromper execução" aria-label="Interromper" hidden></button>
+          </div>
+          <div class="quick-actions" id="quick-actions">
+            <button type="button" class="qa" data-quick="web" data-icon="globe"><span class="ico" aria-hidden="true"></span>Pesquisar na web</button>
+            <button type="button" class="qa" data-quick="file" data-icon="doc"><span class="ico" aria-hidden="true"></span>Criar arquivo</button>
+            <button type="button" class="qa" data-quick="data" data-icon="chart"><span class="ico" aria-hidden="true"></span>Analisar dados</button>
+            <button type="button" class="qa" data-quick="task" data-icon="play"><span class="ico" aria-hidden="true"></span>Executar tarefa</button>
+            <button type="button" class="qa" data-quick="plan" data-icon="map"><span class="ico" aria-hidden="true"></span>Planejar projeto</button>
+          </div>
+          <div class="composer-hint" id="composer-hint">Enter envia · Shift+Enter quebra linha</div>
+        </form>
+
+        <div class="views" id="views">
+
+          <!-- INÍCIO (painel de missão + resultados + atividades + conversa) -->
+          <section class="view is-active" data-view="inicio">
+            <div class="dash">
+
+              <section class="panel mission-panel">
+                <header class="panel-head">
+                  <span class="ico panel-ico" data-icon="play" aria-hidden="true"></span>
+                  <h2 id="dash-mission-title">Nenhuma missão em execução</h2>
+                  <span class="mission-state" id="dash-mission-state">Aguardando</span>
+                  <span class="dash-time">Tempo: <b id="dash-mission-time">00:00</b></span>
+                  <div class="mission-controls">
+                    <button class="ghost-btn" type="button" data-action="mission-pause" data-icon="pause">Pausar</button>
+                    <button class="ghost-btn" type="button" data-action="mission-resume" data-icon="play" hidden>Retomar</button>
+                    <button class="ghost-btn danger" type="button" data-action="mission-stop" data-icon="x">Cancelar</button>
+                  </div>
+                </header>
+                <div class="mission-body">
+                  <ol class="phase-rail" id="phase-rail"></ol>
+                  <div class="mission-center">
+                    <div class="prog-head"><span>Progresso Geral</span><b id="prog-pct">—</b></div>
+                    <div class="progress"><i id="prog-bar" style="width:0%"></i></div>
+                    <p class="mission-note" id="mission-note">Nenhuma missão em execução. Envie um comando no campo acima.</p>
+                    <div class="reasoning-strip" id="reasoning-strip" hidden>
+                      <span class="ico" data-icon="brain" aria-hidden="true"></span>
+                      <span id="reasoning-text">—</span>
+                    </div>
+                    <ul class="mission-checks" id="mission-checks"></ul>
+                  </div>
+                  <div class="hologram" aria-hidden="true"><img src="core-network.svg" alt=""></div>
+                </div>
+              </section>
+
+              <div class="dash-2col">
+                <section class="panel">
+                  <header class="panel-head">
+                    <span class="ico panel-ico" data-icon="check" aria-hidden="true"></span>
+                    <h2>Resultados e entregas</h2>
+                    <button class="ghost-btn" type="button" data-action="refresh-files">Atualizar</button>
+                  </header>
+                  <div class="results" id="results"></div>
+                </section>
+
+                <section class="panel">
+                  <header class="panel-head">
+                    <span class="ico panel-ico" data-icon="pulse" aria-hidden="true"></span>
+                    <h2>Últimas atividades</h2>
+                    <button class="ghost-btn" type="button" data-action="goto-view" data-view="monitoramento">Ver todas →</button>
+                  </header>
+                  <ol class="timeline" id="timeline"></ol>
+                </section>
+              </div>
+
+              <section class="panel">
+                <header class="panel-head">
+                  <span class="ico panel-ico" data-icon="brain" aria-hidden="true"></span>
+                  <h2>Conversa com o agente</h2>
+                  <button class="ghost-btn" type="button" data-action="clear-chat">Limpar</button>
+                </header>
+                <div class="stream" id="stream" aria-live="polite"></div>
+              </section>
+
+            </div>
+          </section>
+
+          <!-- MISSÕES -->
+          <section class="view" data-view="missoes">
+            <header class="view-head">
+              <h2>Missões</h2>
+              <div class="mission-controls">
+                <button class="ghost-btn" type="button" data-action="mission-pause" data-icon="pause">Pausar</button>
+                <button class="ghost-btn" type="button" data-action="mission-resume" data-icon="play" hidden>Retomar</button>
+                <button class="ghost-btn danger" type="button" data-action="mission-stop" data-icon="x">Cancelar</button>
+              </div>
+            </header>
+            <div id="mission-board-full" class="mission-board"></div>
+          </section>
+
+          <!-- MEMÓRIA -->
+          <section class="view" data-view="memoria">
+            <header class="view-head">
+              <h2>Memória</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-memory">Atualizar</button>
+            </header>
+            <div class="mem-stats" id="mem-stats"></div>
+            <div class="mem-list" id="mem-list"></div>
+          </section>
+
+          <!-- AGENTES -->
+          <section class="view" data-view="agentes">
+            <header class="view-head">
+              <h2>Agentes especializados</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-agents">Atualizar</button>
+            </header>
+            <p class="view-sub" id="agents-sub">Delegação feita pelo cérebro central a partir da intenção real da tarefa.</p>
+            <div class="agents-grid" id="agents-grid"></div>
+            <h3 class="sub-h">Delegação atual</h3>
+            <div class="agents-delegation" id="agents-delegation"></div>
+          </section>
+
+          <!-- FERRAMENTAS -->
+          <section class="view" data-view="ferramentas">
+            <header class="view-head">
+              <h2>Ferramentas</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-status">Atualizar</button>
+            </header>
+            <h3 class="sub-h">Provedores de IA</h3>
+            <div class="tools-grid" id="tools-grid"></div>
+            <h3 class="sub-h">Ferramentas do Tool Registry (uso real)</h3>
+            <div class="tools-grid" id="tool-registry-grid"></div>
+            <h3 class="sub-h">Uso recente de ferramentas</h3>
+            <div class="tools-usage" id="tools-usage"></div>
+          </section>
+
+          <!-- AUTOMAÇÃO -->
+          <section class="view" data-view="automacao">
+            <header class="view-head">
+              <h2>Automação (n8n)</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-n8n">Atualizar</button>
+            </header>
+            <div id="n8n-panel" class="n8n-panel"></div>
+          </section>
+
+          <!-- ARQUIVOS -->
+          <section class="view" data-view="arquivos">
+            <header class="view-head">
+              <h2>Arquivos</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-files">Atualizar</button>
+            </header>
+            <div class="files" id="files-list"></div>
+          </section>
+
+          <!-- MONITORAMENTO -->
+          <section class="view" data-view="monitoramento">
+            <header class="view-head">
+              <h2>Monitoramento</h2>
+              <button class="ghost-btn" type="button" data-action="refresh-status">Atualizar</button>
+            </header>
+            <div id="monitor-panel" class="monitor-panel"></div>
+            <h3 class="sub-h">Atividades</h3>
+            <ol class="timeline" id="timeline-full"></ol>
+          </section>
+
+          <!-- CONFIGURAÇÕES -->
+          <section class="view" data-view="config">
+            <header class="view-head"><h2>Configurações</h2></header>
+            <div id="config-panel" class="config-panel"></div>
+          </section>
+
+          <!-- AJUDA -->
+          <section class="view" data-view="ajuda">
+            <header class="view-head"><h2>Ajuda</h2></header>
+            <div class="help">
+              <div class="help-card">
+                <img class="mascot mascot-sm" src="mascot.svg" alt="">
+                <div>
+                  <h3>Como usar a Central</h3>
+                  <p>Escreva no campo <b>“O que vamos fazer hoje?”</b> e envie. Mensagens simples conversam; instruções complexas viram missões executadas com ferramentas reais.</p>
+                </div>
+              </div>
+              <ul class="help-list">
+                <li><b>Atalhos de ação</b> preenchem o comando com uma instrução pronta.</li>
+                <li><b>Pausar / Retomar / Cancelar</b> controlam a execução em andamento.</li>
+                <li><b>Permissão de internet</b> é solicitada quando uma tarefa precisa da web.</li>
+                <li><b>Memória</b> usa o serviço existente do sistema — nada é duplicado.</li>
+                <li><b>Painel do agente</b> mostra apenas métricas medidas; sem métrica, exibe “Indisponível”.</li>
+              </ul>
+              <div class="help-links">
+                <a class="ghost-btn" href="/tiagent-os/">Abrir desktop TIAgente OS</a>
+                <a class="ghost-btn" href="/index.html">Abrir IDE TiAi</a>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ================= PAINEL DO AGENTE ================= -->
+      <aside class="inspector" id="inspector" aria-label="Painel do agente">
+        <header class="inspector-head">
+          <span class="ico panel-ico" data-icon="brain" aria-hidden="true"></span>
+          <h2>Painel do Agente</h2>
+          <button class="icon-btn" type="button" data-action="toggle-inspector" aria-label="Recolher painel"></button>
+        </header>
+        <div class="inspector-body" id="inspector-body"></div>
+      </aside>
+    </div>
+
+    <!-- ================= BARRA DE STATUS ================= -->
+    <footer class="statusbar">
+      <span class="sb-left">TIAgente OS v2.0.0 <i>·</i> Agente Autônomo Inteligente</span>
+      <span class="sb-mid"><span class="dot" id="sb-dot"></span><span id="sb-conn">Conectando…</span> <i>·</i> Sessão ativa: <b id="sb-uptime">00:00:00</b></span>
+      <span class="sb-right">Mais que um robô. Um agente que trabalha por você.</span>
+    </footer>
+  </div>
+
+  <div class="notif-panel" id="notif-panel" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>

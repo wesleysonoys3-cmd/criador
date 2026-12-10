@@ -34,3 +34,7 @@ bin/
 # AutoClips / YouTube: dados de runtime (contas, tokens, sessões, jobs)
 youtube/data/
 autoclips/data/
+
+# TIAgente OS: runtime + credencial do proprietário (NUNCA versionar)
+.tiagent_tasks/
+tiagent_authority/

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none" role="img" aria-label="Núcleo neural de IA">
+  <defs>
+    <radialGradient id="core-glow" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#7ef0ff" stop-opacity=".55"/>
+      <stop offset="42%" stop-color="#38bdf8" stop-opacity=".16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="core-line" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="58%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+
+  <circle cx="200" cy="200" r="158" fill="url(#core-glow)"/>
+
+  <g stroke="url(#core-line)" stroke-width="1" opacity=".5">
+    <circle cx="200" cy="200" r="150"/>
+    <circle cx="200" cy="200" r="96"/>
+    <ellipse cx="200" cy="200" rx="150" ry="56"/>
+    <ellipse cx="200" cy="200" rx="56" ry="150"/>
+  </g>
+
+  <g stroke="url(#core-line)" stroke-width=".85" opacity=".38">
+    <polyline points="350,200 70.1,275 275,70.1 200,350 125,70.1 329.9,275 50,200 329.9,125 125,329.9 200,50 275,329.9 70.1,125 350,200"/>
+  </g>
+
+  <g fill="#7ef0ff">
+    <circle cx="350" cy="200" r="3.4"/>
+    <circle cx="329.9" cy="275" r="3.4"/>
+    <circle cx="275" cy="329.9" r="3.4"/>
+    <circle cx="200" cy="350" r="3.4"/>
+    <circle cx="125" cy="329.9" r="3.4"/>
+    <circle cx="70.1" cy="275" r="3.4"/>
+    <circle cx="50" cy="200" r="3.4"/>
+    <circle cx="70.1" cy="125" r="3.4"/>
+    <circle cx="125" cy="70.1" r="3.4"/>
+    <circle cx="200" cy="50" r="3.4"/>
+    <circle cx="275" cy="70.1" r="3.4"/>
+    <circle cx="329.9" cy="125" r="3.4"/>
+  </g>
+
+  <circle cx="200" cy="200" r="9" fill="#7ef0ff" opacity=".9"/>
+  <circle cx="200" cy="200" r="18" fill="none" stroke="#38bdf8" stroke-width="1" opacity=".5"/>
+</svg>
