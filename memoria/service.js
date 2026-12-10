@@ -83,6 +83,9 @@ const KIND_CATEGORY = {
   erro: 'erros',
   preferencia: 'preferencias',
   recurso: 'recursos',
+  conversa: 'conversa',
+  resultado: 'resultados',
+  configuracao: 'configuracoes',
 };
 const KINDS = Object.keys(KIND_CATEGORY);
 
@@ -211,6 +214,67 @@ export function registerTask(input = {}, owner = null) {
   const data = Object.assign({}, input, { kind: input.kind || 'tarefa' });
   if (!data.category) data.category = 'projetos';
   return register(data, owner);
+}
+
+/* ---------------- Tipos de memória (PARTE 10 — Memory Engine) ----------------
+ * O cérebro central precisa DISTINGUIR os tipos de memória. Cada helper fixa o
+ * tipo para que a recuperação nunca misture conversa, tarefas, resultados,
+ * configurações, erros, preferências e conhecimento operacional.
+ * -------------------------------------------------------------------------- */
+/** Histórico de tarefas (distinto de "projetos"). */
+export function registerTaskHistory(input = {}, owner = null) {
+  const data = Object.assign({}, input, { kind: 'tarefa' });
+  if (!data.category) data.category = 'tarefas';
+  return register(data, owner);
+}
+
+/** Memória de conversa (contexto do diálogo — NÃO é aprendizado permanente). */
+export function registerConversation(input = {}, owner = null) {
+  const data = Object.assign({}, input, { kind: 'conversa' });
+  if (!data.category) data.category = 'conversa';
+  return register(data, owner);
+}
+
+/** Resultados anteriores reutilizáveis. */
+export function registerResult(input = {}, owner = null) {
+  const data = Object.assign({}, input, { kind: 'resultado' });
+  if (!data.category) data.category = 'resultados';
+  return register(data, owner);
+}
+
+/** Configurações do proprietário/sistema. */
+export function registerConfiguration(input = {}, owner = null) {
+  const data = Object.assign({}, input, { kind: 'configuracao' });
+  if (!data.category) data.category = 'configuracoes';
+  return register(data, owner);
+}
+
+/** Remove registros mais antigos que `maxAgeDays` ou além de `maxPerCategory`
+ *  por categoria (controles de retenção — PARTE 10). Retorna o total removido. */
+export async function prune({ maxAgeDays = 0, maxPerCategory = 0 } = {}, owner = null) {
+  const o = owner ? normalizeOwner(owner) : null;
+  const cutoff = Number(maxAgeDays) > 0 ? (Date.now() - Number(maxAgeDays) * 86400000) : 0;
+  const cap = Math.max(0, parseInt(maxPerCategory, 10) || 0);
+  const byCat = new Map();
+  for (const r of state.all()) {
+    if (o && r.owner !== o) continue;
+    if (!byCat.has(r.category)) byCat.set(r.category, []);
+    byCat.get(r.category).push(r);
+  }
+  const toRemove = new Set();
+  for (const [, list] of byCat) {
+    // mais recentes primeiro
+    list.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const ts = Date.parse(r.updatedAt || r.createdAt || '') || 0;
+      if (cutoff && ts && ts < cutoff) { toRemove.add(r.id); continue; }
+      if (cap && i >= cap) toRemove.add(r.id);
+    }
+  }
+  let removed = 0;
+  for (const id of toRemove) { try { await state.remove(id); removed++; } catch {} }
+  return { ok: true, removed };
 }
 
 export function get(id, owner = null) {

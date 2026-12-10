@@ -1,0 +1,14 @@
+{
+  "name": "teste-2-backend",
+  "version": "1.0.0",
+  "description": "Backend simples com Express",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "supertest": "^7.3.2"
+  }
+}

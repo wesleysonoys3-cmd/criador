@@ -315,9 +315,20 @@
       "at": "2026-11-11T01:07:09.248Z",
       "stage": "qa",
       "message": "13/13 verificações aprovadas (nota 100)."
+    },
+    {
+      "at": "2026-11-14T16:13:34.026Z",
+      "stage": "revisao",
+      "message": "Corte #1 marcado como aprovado."
+    },
+    {
+      "at": "2026-11-14T16:13:34.058Z",
+      "stage": "revisao",
+      "message": "Corte #1 marcado como pendente."
     }
   ],
   "memoryId": "mem_mwbf5mb2_55151b",
   "createdAt": "2026-11-11T01:07:09.228Z",
-  "updatedAt": "2026-11-11T01:07:09.248Z"
+  "updatedAt": "2026-11-14T16:13:34.058Z",
+  "cutStates": {}
 }

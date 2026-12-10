@@ -17,7 +17,7 @@ export const SCHEMA = 'memoria_v1';
 export const MAX_VERSIONS = 20;
 export const CONFIG_FILE = '_config.json';
 
-/** Categorias oficiais de memória (A–F). Chave interna + rótulo + sigla. */
+/** Categorias oficiais de memória (A–J). Chave interna + rótulo + sigla. */
 export const CATEGORIES = [
   { key: 'projetos', letter: 'A', label: 'Memória de projetos' },
   { key: 'tecnica', letter: 'B', label: 'Memória técnica' },
@@ -25,6 +25,11 @@ export const CATEGORIES = [
   { key: 'erros', letter: 'D', label: 'Memória de erros' },
   { key: 'preferencias', letter: 'E', label: 'Memória de preferências' },
   { key: 'recursos', letter: 'F', label: 'Memória de recursos' },
+  // PARTE 10 (Memory Engine): tipos adicionais que o cérebro deve distinguir.
+  { key: 'conversa', letter: 'G', label: 'Memória de conversa' },
+  { key: 'tarefas', letter: 'H', label: 'Histórico de tarefas' },
+  { key: 'resultados', letter: 'I', label: 'Resultados anteriores' },
+  { key: 'configuracoes', letter: 'J', label: 'Configurações' },
 ];
 export const CATEGORY_KEYS = CATEGORIES.map(c => c.key);
 

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café Aurora — Torrefação Artesanal</title>
+<style>
+  :root{--marrom:#4b2e1e;--caramelo:#c98a3a;--creme:#f6efe6;--texto:#2b211a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--texto);background:var(--creme)}
+  header{position:sticky;top:0;background:rgba(75,46,30,.96);color:#fff;backdrop-filter:blur(6px)}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 20px}
+  header .wrap{display:flex;align-items:center;justify-content:space-between;height:62px}
+  .logo{font-weight:800;letter-spacing:.5px}
+  nav a{color:#f3e6d8;text-decoration:none;margin-left:18px;font-size:14px}
+  nav a:hover{color:#fff}
+  .hero{padding:70px 0;background:linear-gradient(135deg,#4b2e1e,#8a5a2b 60%,#c98a3a);color:#fff}
+  .hero h1{font-size:40px;margin:0 0 12px;line-height:1.15}
+  .hero p{max-width:560px;font-size:17px;opacity:.95}
+  .btn{display:inline-block;margin-top:18px;background:#fff;color:var(--marrom);padding:12px 22px;border-radius:30px;font-weight:700;text-decoration:none}
+  section{padding:56px 0}
+  h2{font-size:26px;margin:0 0 22px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}
+  .card{background:#fff;border-radius:14px;padding:22px;box-shadow:0 8px 24px rgba(75,46,30,.08)}
+  .card h3{margin:0 0 8px;font-size:18px}
+  .card p{margin:0;color:#6b5a4d;font-size:14px}
+  .price{color:var(--caramelo);font-weight:800;margin-top:10px}
+  footer{background:var(--marrom);color:#e9dccd;padding:26px 0;font-size:13px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:center}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr}.hero h1{font-size:30px}}
+  .relogio{font-variant-numeric:tabular-nums;font-weight:700;color:var(--caramelo)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <span class="logo">☕ Café Aurora</span>
+  <nav><a href="#cafes">Cafés</a><a href="#sobre">Sobre</a><a href="#contato">Contato</a></nav>
+</div></header>
+
+<div class="hero"><div class="wrap">
+  <h1>Torra artesanal,<br>do grão à sua xícara</h1>
+  <p>Cafés especiais de origem única, torrados toda semana em pequenos lotes. Assine o clube e receba em casa.</p>
+  <a class="btn" href="#cafes">Ver nossos cafés</a>
+</div></div>
+
+<section id="cafes"><div class="wrap">
+  <h2>Nossos cafés</h2>
+  <div class="cards">
+    <div class="card"><h3>Aurora Clássico</h3><p>Notas de chocolate e castanha. Corpo médio, doçura equilibrada.</p><div class="price">R$ 42 / 250g</div></div>
+    <div class="card"><h3>Serra Frutado</h3><p>Notas de frutas vermelhas e mel. Acidez cítrica elegante.</p><div class="price">R$ 48 / 250g</div></div>
+    <div class="card"><h3>Noite Intensa</h3><p>Torra escura, notas de cacau 70% e caramelo. Ideal no espresso.</p><div class="price">R$ 45 / 250g</div></div>
+  </div>
+</div></section>
+
+<section id="sobre" style="background:#fff"><div class="wrap grid2">
+  <div>
+    <h2>Sobre a torrefação</h2>
+    <p>Somos uma torrefação familiar desde 2014. Trabalhamos com produtores de Minas Gerais e da Bahia, pagando preço justo e torrando na hora do pedido.</p>
+    <p>Hoje, <span class="relogio" id="hora">--:--:--</span> — este site está rodando na prévia local do Criador.</p>
+  </div>
+  <div class="card" style="box-shadow:0 8px 24px rgba(75,46,30,.12)">
+    <h3>Clube Aurora</h3>
+    <p>Receba 500g por mês, escolhidos pelo nosso mestre torrador.</p>
+    <div class="price">R$ 89 / mês</div>
+    <a class="btn" style="background:var(--marrom);color:#fff" href="#contato">Assinar</a>
+  </div>
+</div></section>
+
+<footer id="contato"><div class="wrap">
+  © <span id="ano"></span> Café Aurora · Rua das Torras, 120 · contato@cafeaurora.example
+</div></footer>
+
+<script>
+  function tick(){var d=new Date();document.getElementById('hora').textContent=d.toLocaleTimeString('pt-BR');}
+  document.getElementById('ano').textContent=new Date().getFullYear();
+  tick();setInterval(tick,1000);
+</script>
+</body>
+</html>

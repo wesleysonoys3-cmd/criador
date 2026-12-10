@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clínica Vida & Saúde — Atendimento Médico</title>
+<meta name="description" content="Clínica Vida & Saúde — consultas, exames e especialidades médicas com atendimento humanizado.">
+<style>
+  :root{
+    --azul:#0d6efd; --azul-escuro:#0a4fb3; --verde:#16a34a;
+    --texto:#1f2937; --cinza:#6b7280; --fundo:#f7fafc; --branco:#fff;
+    --borda:#e5e7eb; --sombra:0 10px 30px rgba(13,110,253,.10);
+    color-scheme: light;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    color:var(--texto);background:var(--fundo);line-height:1.6;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  .container{max-width:1120px;margin:0 auto;padding:0 22px}
+
+  /* Topo / contato rápido */
+  .topbar{background:var(--azul-escuro);color:#dbeafe;font-size:13px}
+  .topbar .container{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 22px}
+  .topbar strong{color:#fff}
+
+  /* Cabeçalho / navegação */
+  header.site{background:var(--branco);border-bottom:1px solid var(--borda);position:sticky;top:0;z-index:20}
+  .nav{display:flex;align-items:center;justify-content:space-between;padding:16px 0}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;color:var(--azul-escuro)}
+  .logo .mark{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--azul),#38bdf8);
+    display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px}
+  nav ul{display:flex;gap:26px;list-style:none;margin:0;padding:0;font-size:15px;font-weight:500}
+  nav a:hover{color:var(--azul)}
+  .btn{display:inline-block;padding:12px 22px;border-radius:999px;font-weight:600;font-size:15px;
+    border:none;cursor:pointer;transition:.18s transform,.18s box-shadow}
+  .btn:hover{transform:translateY(-1px)}
+  .btn-primary{background:var(--azul);color:#fff;box-shadow:0 8px 20px rgba(13,110,253,.28)}
+  .btn-ghost{background:transparent;color:var(--azul);border:1.5px solid var(--azul)}
+  .btn-lg{padding:15px 30px;font-size:16px}
+
+  /* Hero */
+  .hero{background:linear-gradient(160deg,#eaf3ff,#f7fafc 60%);padding:70px 0 60px}
+  .hero .container{display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
+  .hero h1{font-size:44px;line-height:1.15;margin:0 0 16px;letter-spacing:-.02em}
+  .hero h1 span{color:var(--azul)}
+  .hero p{font-size:17px;color:var(--cinza);margin:0 0 28px;max-width:520px}
+  .hero-actions{display:flex;gap:14px;flex-wrap:wrap}
+  .badges{display:flex;gap:22px;margin-top:34px;flex-wrap:wrap}
+  .badge b{display:block;font-size:26px;color:var(--azul-escuro)}
+  .badge span{font-size:13px;color:var(--cinza)}
+  .hero-card{background:var(--branco);border-radius:20px;padding:26px;box-shadow:var(--sombra);border:1px solid var(--borda)}
+  .hero-card h3{margin:0 0 14px;font-size:17px}
+  .hero-card label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}
+  .hero-card input,.hero-card select{width:100%;padding:11px 13px;border:1px solid var(--borda);border-radius:10px;
+    font-size:14px;font-family:inherit;background:#fbfdff}
+  .hero-card .btn{width:100%;margin-top:18px}
+  .ok-msg{display:none;margin-top:14px;padding:11px 13px;border-radius:10px;background:#dcfce7;color:#166534;font-size:14px;font-weight:600}
+
+  /* Seções */
+  section.block{padding:66px 0}
+  .sec-head{text-align:center;max-width:640px;margin:0 auto 44px}
+  .sec-head h2{font-size:32px;margin:0 0 12px;letter-spacing:-.02em}
+  .sec-head p{color:var(--cinza);margin:0;font-size:16px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:22px}
+  .card{background:var(--branco);border:1px solid var(--borda);border-radius:16px;padding:26px;transition:.2s box-shadow,.2s transform}
+  .card:hover{transform:translateY(-4px);box-shadow:var(--sombra)}
+  .card .ico{width:52px;height:52px;border-radius:14px;background:#eaf3ff;display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:14px}
+  .card h3{margin:0 0 8px;font-size:18px}
+  .card p{margin:0;color:var(--cinza);font-size:14.5px}
+
+  /* Especialidades - fundo claro */
+  .alt{background:var(--branco)}
+  .docs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:22px}
+  .doc{text-align:center;background:var(--fundo);border:1px solid var(--borda);border-radius:16px;padding:24px}
+  .doc .avatar{width:84px;height:84px;border-radius:50%;margin:0 auto 14px;
+    background:linear-gradient(135deg,#93c5fd,#0d6efd);display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:30px;font-weight:700}
+  .doc h4{margin:0 0 4px;font-size:16px}
+  .doc .esp{color:var(--azul);font-weight:600;font-size:13.5px}
+  .doc .crm{color:var(--cinza);font-size:12.5px;margin-top:6px}
+
+  /* Depoimentos */
+  .quotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px}
+  .quote{background:var(--branco);border:1px solid var(--borda);border-radius:16px;padding:24px}
+  .quote .stars{color:#f59e0b;margin-bottom:10px;letter-spacing:2px}
+  .quote p{margin:0 0 14px;font-style:italic;color:#374151}
+  .quote .who{display:flex;align-items:center;gap:10px;font-size:14px}
+  .quote .who .dot{width:36px;height:36px;border-radius:50%;background:#e0e7ff;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--azul)}
+  .quote .who b{display:block}
+  .quote .who span{color:var(--cinza);font-size:12.5px}
+
+  /* Contato / rodapé */
+  .contact-grid{display:grid;grid-template-columns:1fr 1fr;gap:40px}
+  .info-item{display:flex;gap:14px;margin-bottom:20px}
+  .info-item .ic{width:44px;height:44px;flex:none;border-radius:12px;background:#eaf3ff;display:flex;align-items:center;justify-content:center;font-size:20px}
+  .info-item b{display:block;font-size:15px}
+  .info-item span{color:var(--cinza);font-size:14px}
+  footer.site{background:#0f172a;color:#94a3b8;padding:40px 0 26px;font-size:14px}
+  footer.site .container{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  footer.site a:hover{color:#fff}
+
+  .whatsapp{position:fixed;right:22px;bottom:22px;background:var(--verde);color:#fff;padding:14px 20px;border-radius:999px;
+    font-weight:700;box-shadow:0 12px 28px rgba(22,163,74,.4);z-index:30}
+
+  @media(max-width:820px){
+    .hero .container{grid-template-columns:1fr;gap:34px}
+    .hero h1{font-size:34px}
+    .contact-grid{grid-template-columns:1fr}
+    nav ul{display:none}
+  }
+</style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="container">
+      <span>🕑 Seg a Sex: 8h às 20h · Sáb: 8h às 13h</span>
+      <span>📞 Emergência: <strong>(11) 4002-8922</strong></span>
+    </div>
+  </div>
+
+  <header class="site">
+    <div class="container nav">
+      <div class="logo"><span class="mark">✚</span> Clínica Vida &amp; Saúde</div>
+      <nav>
+        <ul>
+          <li><a href="#servicos">Serviços</a></li>
+          <li><a href="#medicos">Médicos</a></li>
+          <li><a href="#depoimentos">Depoimentos</a></li>
+          <li><a href="#contato">Contato</a></li>
+        </ul>
+      </nav>
+      <a href="#agendar" class="btn btn-primary">Agendar consulta</a>
+    </div>
+  </header>
+
+  <div class="hero">
+    <div class="container">
+      <div>
+        <h1>Cuide da sua saúde com <span>quem entende de gente</span></h1>
+        <p>Atendimento humanizado, equipamentos modernos e uma equipe multiespecializada para cuidar de você e da sua família.</p>
+        <div class="hero-actions">
+          <a href="#agendar" class="btn btn-primary btn-lg">Agendar consulta</a>
+          <a href="#servicos" class="btn btn-ghost btn-lg">Ver especialidades</a>
+        </div>
+        <div class="badges">
+          <div class="badge"><b>+25</b><span>anos de história</span></div>
+          <div class="badge"><b>40+</b><span>especialidades</span></div>
+          <div class="badge"><b>4.9★</b><span>satisfação dos pacientes</span></div>
+        </div>
+      </div>
+
+      <div class="hero-card" id="agendar">
+        <h3>Agende sua consulta</h3>
+        <label for="nome">Nome completo</label>
+        <input id="nome" type="text" placeholder="Seu nome">
+        <label for="esp">Especialidade</label>
+        <select id="esp">
+          <option>Clínica Geral</option>
+          <option>Cardiologia</option>
+          <option>Dermatologia</option>
+          <option>Pediatria</option>
+          <option>Ortopedia</option>
+          <option>Ginecologia</option>
+        </select>
+        <label for="data">Data preferida</label>
+        <input id="data" type="date">
+        <button class="btn btn-primary" id="btn-agendar">Confirmar agendamento</button>
+        <div class="ok-msg" id="ok">✅ Agendamento solicitado! Entraremos em contato para confirmar.</div>
+      </div>
+    </div>
+  </div>
+
+  <section class="block" id="servicos">
+    <div class="container">
+      <div class="sec-head">
+        <h2>Nossos serviços</h2>
+        <p>Cuidado completo em um só lugar, do check-up preventivo ao acompanhamento contínuo.</p>
+      </div>
+      <div class="cards">
+        <div class="card"><div class="ico">🩺</div><h3>Consultas médicas</h3><p>Atendimento clínico geral e com mais de 15 especialidades, com agendamento rápido.</p></div>
+        <div class="card"><div class="ico">🔬</div><h3>Exames laboratoriais</h3><p>Análises clínicas e exames de imagem com resultados em até 24 horas.</p></div>
+        <div class="card"><div class="ico">💉</div><h3>Vacinação</h3><p>Calendário completo adulto e infantil, com sala climatizada e equipe treinada.</p></div>
+        <div class="card"><div class="ico">❤️</div><h3>Check-up completo</h3><p>Pacotes preventivos personalizados para monitorar sua saúde ao longo do ano.</p></div>
+        <div class="card"><div class="ico">🧠</div><h3>Saúde mental</h3><p>Psicologia e psiquiatria com acompanhamento acolhedor e sigiloso.</p></div>
+        <div class="card"><div class="ico">👶</div><h3>Pediatria</h3><p>Acompanhamento do crescimento e desenvolvimento infantil com carinho.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block alt" id="medicos">
+    <div class="container">
+      <div class="sec-head">
+        <h2>Nossa equipe médica</h2>
+        <p>Profissionais experientes e dedicados ao seu bem-estar.</p>
+      </div>
+      <div class="docs">
+        <div class="doc"><div class="avatar">AR</div><h4>Dra. Ana Ribeiro</h4><div class="esp">Cardiologia</div><div class="crm">CRM 123.456 · 18 anos</div></div>
+        <div class="doc"><div class="avatar">CM</div><h4>Dr. Carlos Mendes</h4><div class="esp">Clínica Geral</div><div class="crm">CRM 234.567 · 12 anos</div></div>
+        <div class="doc"><div class="avatar">JS</div><h4>Dra. Juliana Souza</h4><div class="esp">Dermatologia</div><div class="crm">CRM 345.678 · 10 anos</div></div>
+        <div class="doc"><div class="avatar">PL</div><h4>Dr. Pedro Lima</h4><div class="esp">Ortopedia</div><div class="crm">CRM 456.789 · 15 anos</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="depoimentos">
+    <div class="container">
+      <div class="sec-head">
+        <h2>O que dizem nossos pacientes</h2>
+        <p>Histórias reais de quem confia na Clínica Vida &amp; Saúde.</p>
+      </div>
+      <div class="quotes">
+        <div class="quote"><div class="stars">★★★★★</div><p>"Atendimento impecável. Fui recebida no horário e o médico explicou tudo com muita paciência."</p><div class="who"><span class="dot">M</span><span><b>Mariana Alves</b><span>Paciente desde 2019</span></span></div></div>
+        <div class="quote"><div class="stars">★★★★★</div><p>"Estrutura moderna e equipe atenciosa. Meu filho adora a pediatra!"</p><div class="who"><span class="dot">R</span><span><b>Rafael Costa</b><span>Pai do Theo, 4 anos</span></span></div></div>
+        <div class="quote"><div class="stars">★★★★☆</div><p>"Exames prontos super rápido, consegui começar o tratamento no mesmo dia."</p><div class="who"><span class="dot">L</span><span><b>Luciana Prado</b><span>Paciente</span></span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block alt" id="contato">
+    <div class="container">
+      <div class="sec-head">
+        <h2>Fale com a gente</h2>
+        <p>Estamos prontos para atender você.</p>
+      </div>
+      <div class="contact-grid">
+        <div>
+          <div class="info-item"><div class="ic">📍</div><div><b>Endereço</b><span>Av. da Saúde, 1200 — Centro, São Paulo/SP</span></div></div>
+          <div class="info-item"><div class="ic">📞</div><div><b>Telefone</b><span>(11) 4002-8922 · WhatsApp (11) 99000-1234</span></div></div>
+          <div class="info-item"><div class="ic">✉️</div><div><b>E-mail</b><span>contato@clinicavidasaude.com.br</span></div></div>
+          <div class="info-item"><div class="ic">🕑</div><div><b>Horário</b><span>Seg a Sex 8h–20h · Sáb 8h–13h</span></div></div>
+        </div>
+        <div class="hero-card" style="box-shadow:none">
+          <h3>Envie sua mensagem</h3>
+          <label for="cnome">Nome</label>
+          <input id="cnome" type="text" placeholder="Seu nome">
+          <label for="cmsg">Mensagem</label>
+          <input id="cmsg" type="text" placeholder="Como podemos ajudar?">
+          <button class="btn btn-primary" id="btn-contato">Enviar mensagem</button>
+          <div class="ok-msg" id="ok2">✅ Mensagem enviada! Responderemos em breve.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site">
+    <div class="container">
+      <div>
+        <div class="logo" style="color:#fff"><span class="mark">✚</span> Clínica Vida &amp; Saúde</div>
+        <p style="max-width:320px;margin-top:10px">Cuidando de pessoas com ciência, tecnologia e empatia.</p>
+      </div>
+      <div>
+        <p><b style="color:#fff">Contato</b><br>(11) 4002-8922<br>contato@clinicavidasaude.com.br</p>
+      </div>
+      <div>
+        <p><b style="color:#fff">Institucional</b><br><a href="#servicos">Serviços</a><br><a href="#medicos">Equipe</a><br><a href="#contato">Contato</a></p>
+      </div>
+    </div>
+    <div class="container" style="margin-top:22px;border-top:1px solid #1e293b;padding-top:18px">
+      <span>© 2026 Clínica Vida &amp; Saúde. Todos os direitos reservados.</span>
+      <span>Site de demonstração — dados fictícios.</span>
+    </div>
+  </footer>
+
+  <a class="whatsapp" href="#agendar">💬 Agende pelo WhatsApp</a>
+
+  <script>
+    (function () {
+      function wire(btnId, okId, inputs) {
+        var btn = document.getElementById(btnId);
+        var ok = document.getElementById(okId);
+        if (!btn) return;
+        btn.addEventListener("click", function () {
+          var filled = inputs.every(function (id) {
+            var el = document.getElementById(id);
+            return el && String(el.value || "").trim().length > 0;
+          });
+          if (!filled) {
+            ok.style.display = "block";
+            ok.style.background = "#fee2e2";
+            ok.style.color = "#991b1b";
+            ok.textContent = "⚠️ Preencha todos os campos para continuar.";
+            return;
+          }
+          ok.style.display = "block";
+          ok.style.background = "#dcfce7";
+          ok.style.color = "#166534";
+          ok.textContent = ok.getAttribute("data-default");
+        });
+      }
+      document.getElementById("ok").setAttribute("data-default", document.getElementById("ok").textContent);
+      document.getElementById("ok2").setAttribute("data-default", document.getElementById("ok2").textContent);
+      wire("btn-agendar", "ok", ["nome", "data"]);
+      wire("btn-contato", "ok2", ["cnome", "cmsg"]);
+      // suaviza navegação interna
+      document.querySelectorAll('a[href^="#"]').forEach(function (a) {
+        a.addEventListener("click", function (e) {
+          var t = document.querySelector(a.getAttribute("href"));
+          if (t) { e.preventDefault(); t.scrollIntoView({ behavior: "smooth" }); }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

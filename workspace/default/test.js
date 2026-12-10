@@ -1,11 +1,10 @@
-const fs = require('fs');
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
 
-const html = fs.readFileSync('index.html', 'utf8');
-
-if (html.includes('Fortune Tiger') && html.includes('TigerBet')) {
-    console.log('✅ Validação do HTML concluída: Visual do Tigrinho validado com sucesso!');
-    process.exit(0);
-} else {
-    console.error('❌ Erro na validação.');
-    process.exit(1);
-}
+test('Verifica integridade do projeto frontend Vite', () => {
+  const pkg = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
+  assert.ok(pkg.devDependencies.vite, 'Vite deve estar em devDependencies');
+  assert.ok(pkg.scripts.dev, 'Script dev deve existir');
+  assert.ok(fs.existsSync('./index.html'), 'index.html na raiz obrigatório');
+});

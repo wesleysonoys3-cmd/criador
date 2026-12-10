@@ -1,31 +1,17 @@
-const test = require('node:test');
-const assert = require('node:assert');
-const fs = require('fs');
-const path = require('path');
-const db = require('../database.js');
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
 
-test('Validação de persistência SQLite e Tabelas', () => {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table';").all();
-  const tableNames = tables.map(t => t.name);
-
-  assert.ok(tableNames.includes('empresas'), 'Tabela empresas deve existir');
-  assert.ok(tableNames.includes('vagas'), 'Tabela vagas deve existir');
-  assert.ok(tableNames.includes('candidaturas'), 'Tabela candidaturas deve existir');
+test('Verifica se index.html e package.json existem na raiz', () => {
+  const hasIndex = fs.existsSync('./index.html');
+  const hasPackage = fs.existsSync('./package.json');
+  assert.strictEqual(hasIndex, true, 'index.html deve existir na raiz');
+  assert.strictEqual(hasPackage, true, 'package.json deve existir na raiz');
 });
 
-test('Inserção e consulta de empresa e vaga', () => {
-  const emailTest = `empresa_${Date.now()}@teste.com`;
-  const insertEmpresa = db.prepare('INSERT INTO empresas (nome, email, senha) VALUES (?, ?, ?)');
-  const infoEmpresa = insertEmpresa.run('Empresa Teste', emailTest, 'hash123');
-  
-  assert.ok(infoEmpresa.lastInsertRowid > 0);
-
-  const empresaId = infoEmpresa.lastInsertRowid;
-  const insertVaga = db.prepare('INSERT INTO vagas (empresa_id, titulo, descricao) VALUES (?, ?, ?)');
-  const infoVaga = insertVaga.run(empresaId, 'Desenvolvedor Node.js', 'Vaga para backend Node.js');
-
-  assert.ok(infoVaga.lastInsertRowid > 0);
-
-  const vaga = db.prepare('SELECT * FROM vagas WHERE id = ?').get(infoVaga.lastInsertRowid);
-  assert.strictEqual(vaga.titulo, 'Desenvolvedor Node.js');
+test('Verifica se src/main.js e src/style.css existem', () => {
+  const hasMain = fs.existsSync('./src/main.js');
+  const hasStyle = fs.existsSync('./src/style.css');
+  assert.strictEqual(hasMain, true, 'src/main.js deve existir');
+  assert.strictEqual(hasStyle, true, 'src/style.css deve existir');
 });
