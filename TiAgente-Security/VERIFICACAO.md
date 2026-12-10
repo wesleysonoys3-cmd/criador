@@ -142,7 +142,12 @@ curl -s -X PUT http://127.0.0.1:3400/api/monitor/targets \
 ## 9. Limites conhecidos
 
 - **Falhas de autenticação** e **acessos suspeitos de login** **não** estão no Firestore;
-  exigem **Cloud Logging** (`roles/logging.viewer`) — ainda **não** implementado
-  (aparece como `sources.authFailureLogs:false`).
+  exigem **Cloud Logging** (`roles/logging.viewer`). Há suporte **opcional e dormente**
+  para isso: fica **desligado** por padrão e só roda se você definir
+  `CLOUDLOG_ENABLED=true`, instalar a lib (`npm i @google-cloud/logging`) e a credencial
+  tiver `roles/logging.viewer`. Enquanto desligado, aparece como
+  `sources.authFailureLogs:false`. O filtro (`CLOUDLOG_FILTER`) é conservador por padrão e
+  **precisa ser validado contra os logs reais** antes de confiar nos alertas — o vigia
+  sinaliza o evento para **revisão**, sem afirmar que se trata de falha de login.
 - O vigia é **somente leitura**; nunca grava, altera ou apaga nada no Ajeita Aí.
 - Correções só acontecem com **autorização** do proprietário (branch → testes → aprovação).

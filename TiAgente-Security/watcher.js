@@ -39,6 +39,14 @@ const LIMIT = clampInt(process.env.WATCHER_QUERY_LIMIT, 200, 10, 1000);
 const MAX_EVENTS = clampInt(process.env.WATCHER_MAX_EVENTS, 300, 20, 3000);
 const ALERT_TO = (process.env.MONITOR_ALERT_EMAIL_TO || process.env.WATCHER_ALERT_EMAIL_TO || '').trim();
 
+/* Cloud Logging (OPCIONAL e DORMENTE) — falhas de autenticação/acessos suspeitos.
+   Só roda se CLOUDLOG_ENABLED=true E a lib @google-cloud/logging estiver
+   instalada E a credencial tiver o papel roles/logging.viewer.
+   Requer validação do filtro contra os logs reais antes de confiar nos alertas. */
+const CLOUDLOG_ENABLED = String(process.env.CLOUDLOG_ENABLED || 'false').trim().toLowerCase() === 'true';
+const CLOUDLOG_FILTER = (process.env.CLOUDLOG_FILTER || 'logName:"identitytoolkit.googleapis.com"').trim();
+const CLOUDLOG_MAX = clampInt(process.env.CLOUDLOG_MAX, 50, 1, 500);
+
 /* ------------------------------------------------------------
    CREDENCIAL — apenas o mínimo necessário (papel de leitura).
    Preferência: AJEITAAI_FIREBASE_SERVICE_ACCOUNT_PATH (.env local).
@@ -269,6 +277,17 @@ const AUDIT_SIGNALS = [
 // Todos os sinais temporais (cadastros/permissões + auditoria de segurança).
 const ALL_CURSOR_SIGNALS = [...CURSOR_SIGNALS, ...AUDIT_SIGNALS];
 
+// Sinal do Cloud Logging (Fase 3 opcional/dormente). NÃO afirmamos a natureza
+// do evento: apresentamos como "revisar", pois o formato real precisa ser
+// confirmado pelo proprietário antes de tratá-lo como falha de login.
+const CLOUDLOG_SIGNAL = {
+  id: 'cloudlog.auth',
+  area: 'Segurança',
+  severity: (d) => (['ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY'].includes(String(d.severity).toUpperCase()) ? 'alto' : 'medio'),
+  label: () => 'Evento em log de autenticação (Cloud Logging) — revisar',
+  detail: (d) => `severidade=${d.severity || '?'} · log=${d.logName || '?'} · revise a natureza do evento`,
+};
+
 /* ---------------- helpers ---------------- */
 function ensureDir() {
   if (!fs.existsSync(WATCHER_DIR)) fs.mkdirSync(WATCHER_DIR, { recursive: true });
@@ -324,6 +343,14 @@ function emptyState() {
     counts: {},      // signalId -> quantidade observada no último ciclo
     privileged: { admin: [], moderator: [] },
     events: [],      // mais recentes primeiro
+    cloudlog: {      // FASE 3 opcional (Cloud Logging) — dormente por padrão
+      connected: false,
+      libraryMissing: false,
+      lastError: null,
+      lastRunAt: null,
+      lastCount: 0,
+      seenIds: [],
+    },
   };
 }
 const state = readJson(STATE_FILE, null) || emptyState();
@@ -335,6 +362,10 @@ for (const k of ['cursors', 'recentIds', 'seen', 'counts']) {
 }
 if (!state.privileged || typeof state.privileged !== 'object') state.privileged = { admin: [], moderator: [] };
 if (!Array.isArray(state.events)) state.events = [];
+if (!state.cloudlog || typeof state.cloudlog !== 'object') {
+  state.cloudlog = { connected: false, libraryMissing: false, lastError: null, lastRunAt: null, lastCount: 0, seenIds: [] };
+}
+if (!Array.isArray(state.cloudlog.seenIds)) state.cloudlog.seenIds = [];
 
 function resolveSeverity(sig, data) {
   try {
@@ -474,6 +505,11 @@ async function runOnce({ manual = false } = {}) {
       try { await checkPrivileged(db, true, produced); } catch (e) {
         logLine(`baseline de papéis incompleto: ${String((e && e.message) || e)}`);
       }
+      if (CLOUDLOG_ENABLED) {
+        try { await runCloudLogging(produced, { baseline: true }); } catch (e) {
+          logLine(`baseline de Cloud Logging incompleto: ${String((e && e.message) || e)}`);
+        }
+      }
       state.self.baselineAt = nowIso();
       const pend = STATE_SIGNALS.map((s) => `${s.id}=${state.counts[s.id] || 0}`).join(', ');
       produced.push({
@@ -541,6 +577,13 @@ async function runOnce({ manual = false } = {}) {
       try { await checkPrivileged(db, false, produced); } catch (e) {
         logLine(`falha ao verificar papéis: ${String((e && e.message) || e)}`);
       }
+
+      // ---- Cloud Logging (opcional/dormente): falhas de autenticação ----
+      if (CLOUDLOG_ENABLED) {
+        try { await runCloudLogging(produced, { baseline: false }); } catch (e) {
+          logLine(`falha no Cloud Logging: ${String((e && e.message) || e)}`);
+        }
+      }
     }
 
     if (produced.length) {
@@ -603,6 +646,85 @@ async function checkPrivileged(db, first, produced) {
   state.privileged = current;
 }
 
+/* ------------------------------------------------------------
+   FASE 3 (opcional) — Cloud Logging, DORMENTE.
+   Falhas de autenticação / acessos suspeitos NÃO ficam no Firestore;
+   observá-las exigiria ler o Cloud Logging (papel roles/logging.viewer).
+   Este bloco só roda com CLOUDLOG_ENABLED=true E a lib
+   @google-cloud/logging instalada. O filtro padrão é conservador e
+   DEVE ser validado contra os logs reais antes de confiar nos alertas:
+   NÃO afirmamos a natureza do evento, apenas sinalizamos para revisão.
+------------------------------------------------------------ */
+let _logging = null;
+let _loggingTried = false;
+
+async function getLoggingClient() {
+  if (_loggingTried) return _logging;
+  _loggingTried = true;
+  try {
+    const mod = await import('@google-cloud/logging');
+    const Logging = mod.Logging || (mod.default && mod.default.Logging);
+    if (!Logging) throw new Error('export "Logging" ausente na lib');
+    const desc = resolveCredentialDescriptor();
+    const opts = {};
+    if (desc && desc.kind === 'path' && desc.path) opts.keyFilename = desc.path;
+    if (desc && desc.projectId) opts.projectId = desc.projectId;
+    _logging = new Logging(opts);
+  } catch (e) {
+    _logging = null;
+    state.cloudlog.libraryMissing = true;
+    state.cloudlog.lastError = `lib @google-cloud/logging indisponível: ${String((e && e.message) || e)}`;
+    logLine(state.cloudlog.lastError);
+  }
+  return _logging;
+}
+
+function cloudlogKey(entry) {
+  const meta = entry && entry.metadata ? entry.metadata : {};
+  return String(meta.insertId || `${meta.timestamp || ''}|${meta.logName || ''}`);
+}
+
+/** Lê o Cloud Logging (somente leitura). baseline=true apenas registra o
+    ponto de partida sem emitir alertas (como no Firestore). */
+async function runCloudLogging(produced, { baseline = false } = {}) {
+  if (!CLOUDLOG_ENABLED) return;
+  const logging = await getLoggingClient();
+  if (!logging) {
+    state.cloudlog.connected = false;
+    state.cloudlog.lastRunAt = nowIso();
+    return;
+  }
+  try {
+    const [entries] = await logging.getEntries({
+      filter: CLOUDLOG_FILTER,
+      pageSize: CLOUDLOG_MAX,
+      orderBy: 'timestamp desc',
+      autoPaginate: false,
+    });
+    const seen = new Set(state.cloudlog.seenIds || []);
+    const newKeys = [];
+    for (const entry of entries) {
+      const key = cloudlogKey(entry);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      newKeys.push(key);
+      if (baseline) continue;
+      const meta = entry.metadata || {};
+      produced.push(buildEvent(CLOUDLOG_SIGNAL, key, { severity: meta.severity, logName: meta.logName }));
+    }
+    state.cloudlog.seenIds = [...(state.cloudlog.seenIds || []), ...newKeys].slice(-2000);
+    state.cloudlog.connected = true;
+    state.cloudlog.lastError = null;
+    state.cloudlog.lastRunAt = nowIso();
+    state.cloudlog.lastCount = entries.length;
+  } catch (e) {
+    state.cloudlog.connected = false;
+    state.cloudlog.lastError = String((e && e.message) || e);
+    state.cloudlog.lastRunAt = nowIso();
+    if (!state.cloudlog.libraryMissing) logLine(`Cloud Logging indisponível: ${state.cloudlog.lastError}`);
+  }
+}
+
 /* ---------------- loop ---------------- */
 let _timer = null;
 
@@ -661,9 +783,18 @@ function getStatus() {
     sources: {
       firestoreReadOnly: true,
       auditedCollections: AUDIT_SIGNALS.map((s) => s.collection),
-      // Falhas de autenticação/acessos suspeitos NÃO estão no Firestore:
-      // exigem Cloud Logging + papel roles/logging.viewer (fora do escopo atual).
-      authFailureLogs: false,
+      // Falhas de autenticação/acessos suspeitos NÃO estão no Firestore.
+      // Ficam observáveis apenas via Cloud Logging (CLOUDLOG_ENABLED=true
+      // + lib @google-cloud/logging + papel roles/logging.viewer).
+      authFailureLogs: CLOUDLOG_ENABLED && !!state.cloudlog.connected,
+    },
+    cloudlog: {
+      enabled: CLOUDLOG_ENABLED,
+      connected: !!state.cloudlog.connected,
+      libraryMissing: !!state.cloudlog.libraryMissing,
+      lastRunAt: state.cloudlog.lastRunAt || null,
+      lastError: state.cloudlog.lastError || null,
+      filter: CLOUDLOG_ENABLED ? CLOUDLOG_FILTER : null,
     },
     awaiting,
     privileged: {
