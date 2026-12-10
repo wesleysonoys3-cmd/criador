@@ -1,0 +1,131 @@
+# TIAgente Site Guardian · Guia de Verificação
+
+Como ativar, conferir e diagnosticar o monitoramento do **Ajeita Aí**.
+Nada aqui altera o site — é tudo leitura/observação.
+
+---
+
+## 1. Ativar o serviço 24/7 (uma vez)
+
+Rode no **Terminal do Mac** (o `launchctl` é bloqueado dentro do agente):
+
+```bash
+launchctl bootout gui/$(id -u)/com.tiagente.security.monitor 2>/dev/null
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tiagente.security.monitor.plist
+launchctl print gui/$(id -u)/com.tiagente.security.monitor | head -20
+```
+
+Na última linha, procure `state = running`. Isso sobe **monitor (Fase 1) + vigia (Fase 2)** juntos,
+mesmo com o navegador fechado. Reinicia sozinho se cair (`KeepAlive`).
+
+---
+
+## 2. Credencial de LEITURA do Firebase (para o vigia conectar)
+
+1. Firebase Console → **Configurações do projeto → Contas de serviço → Gerar nova chave privada**.
+2. No Google Cloud Console, garanta que o e-mail da conta tenha **apenas**
+   `Datastore Viewer` (`roles/datastore.viewer`). Remova papéis amplos (Editor/Owner).
+3. Salve o JSON **fora do repositório**, ex.: `~/Documents/ajeitaai-readonly.json`.
+4. No `.env` do TiAgente-Security:
+   ```
+   AJEITAAI_FIREBASE_SERVICE_ACCOUNT_PATH=/Users/tiagosantos/Documents/ajeitaai-readonly.json
+   ```
+5. Reinicie o serviço:
+   ```bash
+   launchctl kickstart -k gui/$(id -u)/com.tiagente.security.monitor
+   ```
+
+> Enquanto não houver credencial, o vigia fica **DESCONECTADO** e diz isso abertamente.
+> Ele nunca finge estar monitorando.
+
+---
+
+## 3. Conferir o estado (leitura)
+
+```bash
+# Monitor de disponibilidade (Fase 1)
+curl -s http://127.0.0.1:3400/api/monitor/status
+
+# Vigia de cadastros/permissões (Fase 2)
+curl -s http://127.0.0.1:3400/api/watcher/status
+```
+
+O que observar:
+
+| Campo | Significa |
+|---|---|
+| `monitor.running` / `watcher.running` | loop ativo no processo |
+| `monitor.stale` / `watcher.stale` | `true` = parou de rodar (problema) |
+| `watcher.connected` | `true` = conectado ao Firestore do Ajeita Aí |
+| `watcher.credentialConfigured` | `true` = achou a credencial no `.env` |
+| `watcher.baselineAt` | preenchido = ponto de partida registrado |
+| `summary.up` / `down` | alvos no ar / fora do ar agora |
+| `events` | histórico recente (cadastros, aprovações, papéis) |
+
+Forçar uma verificação agora (não altera nada):
+
+```bash
+curl -s -X POST http://127.0.0.1:3400/api/monitor/check
+curl -s -X POST http://127.0.0.1:3400/api/watcher/check
+```
+
+---
+
+## 4. Onde ficam os registros
+
+- `monitor/monitor.log` — disponibilidade (quedas, recuperações).
+- `watcher/watcher.log` — cadastros, aprovações, mudanças de papel.
+- `monitor/state.json`, `watcher/state.json` — último estado conhecido (runtime).
+
+---
+
+## 5. E-mail de alerta (opcional)
+
+Preencha no `.env` e reinicie:
+
+```
+MONITOR_ALERT_EMAIL_TO=seu@email.com
+SMTP_HOST=smtp.seuprovedor.com
+SMTP_PORT=587
+SMTP_USER=...
+SMTP_PASS=...
+SMTP_FROM=...
+```
+
+Sem SMTP, os alertas continuam aparecendo no log e em `/api/*/status`.
+
+---
+
+## 6. Painel admin do Ajeita Aí
+
+O alvo `ajeitaai-admin` está **desativado** (URL pública não confirmada).
+Ao confirmar a URL, ative assim:
+
+```bash
+curl -s -X PUT http://127.0.0.1:3400/api/monitor/targets \
+  -H 'Content-Type: application/json' \
+  -d '{"targets":[
+    {"id":"ajeitaai-api-health","name":"Ajeita Aí · API /health","url":"https://ajeitaai-api.onrender.com/health","expectJsonOk":true,"enabled":true},
+    {"id":"ajeitaai-web","name":"Ajeita Aí · site público","url":"https://ajeitaai.onrender.com","enabled":true},
+    {"id":"ajeitaai-admin","name":"Ajeita Aí · painel admin","url":"https://URL-DO-ADMIN","enabled":true}
+  ]}'
+```
+
+---
+
+## 7. Problemas comuns
+
+- **Porta 3400 fechada / `running:false`** → serviço não subiu. Veja `server.log` e repita o passo 1.
+- **`watcher.connected:false`** → credencial ausente/ inválida. Confira o caminho no `.env`
+  e se a conta tem `Datastore Viewer`.
+- **`stale:true` com `running:true`** → o loop travou; reinicie com `kickstart -k`.
+- **Nada rodando após reiniciar o Mac** → repita o passo 1 (o `bootstrap` é por sessão).
+
+---
+
+## 8. Limites conhecidos
+
+- Sinais de **segurança fina** (falhas de autenticação, acessos admin incomuns) **não** estão
+  no Firestore; exigem Cloud Logging/Auth — reservado para a Fase 3.
+- O vigia é **somente leitura**; nunca grava, altera ou apaga nada no Ajeita Aí.
+- Correções só acontecem com **autorização** do proprietário (branch → testes → aprovação).
