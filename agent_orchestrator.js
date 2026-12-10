@@ -514,6 +514,13 @@ export function buildAutonomousTaskPlan({ requirements, analysis, stack, needsPe
   const nxId = (prefix) => `t_${prefix}_${String(++seq.v).padStart(2,'0')}`;
   const tasks = [];
   const det = (requirements && requirements.detection) || {};
+  const kw = ((requirements && requirements.rawKeywords) || []).join(' ');
+  // Backend Express só quando o projeto realmente precisa de servidor/API.
+  // Sites/landings/webapps puramente de frontend NÃO devem gerar um package.json
+  // só de backend (era a causa de "sem servidor de desenvolvimento reconhecido").
+  const needsBackend = !!(needsPersistence || det.needsPersistence || det.needsAuth ||
+    det.needsWhatsApp || det.needsPayment ||
+    /\b(api|endpoint|backend|servidor|server|rest|crud|banco de dados|database|login|admin|crm)\b/i.test(kw));
 
   tasks.push({ id: nxId('an'), title: 'Análise inicial do projeto', description: 'Listar arquivos existentes, detectar stack, ler configs.', dependsOn: [], agent: 'ORCHESTRATOR', status: 'completed' });
 
@@ -526,20 +533,30 @@ export function buildAutonomousTaskPlan({ requirements, analysis, stack, needsPe
   const maybeDbId = tasks[tasks.length-1].id;
   const depsBackend = needsPersistence || det.needsPersistence ? [maybeDbId, arqId] : [arqId];
 
-  tasks.push({ id: nxId('be'), title: 'Backend: server.js + endpoints REST', description: 'Implementar Express server + rotas CRUD + validações.', dependsOn: depsBackend, agent: 'DEVELOPER', status: 'pending' });
-  const beId = tasks[tasks.length-1].id;
+  // Backend REST só quando necessário. Fica em server/ e NÃO sobrescreve o
+  // package.json da raiz (que pertence ao frontend Vite).
+  let beId = null;
+  if (needsBackend) {
+    tasks.push({ id: nxId('be'), title: 'Backend REST (Express) em server/', description: 'Implementar Express em server/index.js + rotas CRUD + validações. NÃO sobrescrever o package.json da RAIZ (pertence ao frontend Vite); se precisar de deps de backend, use server/package.json.', dependsOn: depsBackend, agent: 'DEVELOPER', status: 'pending' });
+    beId = tasks[tasks.length-1].id;
+  }
 
-  tasks.push({ id: nxId('fe'), title: 'Frontend: index.html + UI', description: 'Tailwind via CDN, telas, formulários, integração com API backend.', dependsOn: [beId], agent: 'DEVELOPER', status: 'pending' });
+  // Frontend Vite (padrão p/ sites e webapps). O Preview Inteligente só reconhece
+  // vite/next/react-scripts (binário em node_modules/.bin) ou index.html na raiz.
+  const feDeps = [arqId];
+  if ((needsPersistence || det.needsPersistence) && maybeDbId !== arqId) feDeps.push(maybeDbId);
+  if (beId) feDeps.push(beId);
+  tasks.push({ id: nxId('fe'), title: 'Frontend Vite: index.html na raiz + UI', description: 'Criar projeto Vite na RAIZ: package.json (devDependencies.vite; scripts.dev="vite"), index.html na raiz com a UI completa (seções, formulários, inputs, botões, <script type="module"> apontando para o JS da app) e o JS/CSS em src/. Rodar "npm install" para instalar o vite (node_modules/.bin/vite).', dependsOn: feDeps, agent: 'DEVELOPER', status: 'pending' });
   const feId = tasks[tasks.length-1].id;
 
   if (det.needsWhatsApp) {
-    tasks.push({ id: nxId('wa'), title: 'Integração WhatsApp (Evolux/WATI)', description: 'Verificar credenciais; chamar WhatsApp Engine; se token faltar marcar AGUARDA_CREDENCIAIS.', dependsOn: [beId], agent: 'DEVELOPER', status: 'pending' });
+    tasks.push({ id: nxId('wa'), title: 'Integração WhatsApp (Evolux/WATI)', description: 'Verificar credenciais; chamar WhatsApp Engine; se token faltar marcar AGUARDA_CREDENCIAIS.', dependsOn: beId ? [beId] : [feId], agent: 'DEVELOPER', status: 'pending' });
   }
   if (det.needsPayment) {
-    tasks.push({ id: nxId('pg'), title: 'Integração Pagamentos (PIX/Cartão)', description: 'Solicitar autorização internet para docs; definir provider; placeholders para credenciais.', dependsOn: [beId], agent: 'INTERNET', status: 'pending' });
+    tasks.push({ id: nxId('pg'), title: 'Integração Pagamentos (PIX/Cartão)', description: 'Solicitar autorização internet para docs; definir provider; placeholders para credenciais.', dependsOn: beId ? [beId] : [feId], agent: 'INTERNET', status: 'pending' });
   }
   if (det.needsAuth) {
-    tasks.push({ id: nxId('au'), title: 'Autenticação e sessão', description: 'hash de senha + JWT/sessão no backend + tela login.', dependsOn: [beId, feId], agent: 'DEVELOPER', status: 'pending' });
+    tasks.push({ id: nxId('au'), title: 'Autenticação e sessão', description: 'hash de senha + JWT/sessão no backend + tela login.', dependsOn: beId ? [beId, feId] : [feId], agent: 'DEVELOPER', status: 'pending' });
   }
 
   tasks.push({ id: nxId('te'), title: 'Executar testes automáticos', description: 'Auto-detectar framework (npm test / node --test / custom). Rodar e coletar resultados.', dependsOn: [feId], agent: 'TEST', status: 'pending' });

@@ -1566,6 +1566,8 @@ async function ensureProject(project) {
         if (!fsc.existsSync(marker2)) await fs.writeFile(marker2, `# ${raw}\nCriado em ${new Date().toISOString()}\n`, 'utf8').catch(() => {});
       }
     } catch {}
+    // Garante estrutura mínima válida na pasta gravável (fallback interno).
+    try { ensureMinimalProjectStructure(fallbackDir, raw); } catch {}
     return raw;
   }
   const dir = resolveProjectDir(raw);
@@ -1575,6 +1577,8 @@ async function ensureProject(project) {
     const marker = path.join(dir, '.project');
     if (!fsc.existsSync(marker)) await fs.writeFile(marker, `# ${basename}\nCriado em ${new Date().toISOString()}\n`, 'utf8');
   } catch {}
+  // Garante estrutura mínima válida para a prévia (index.html ou entry de framework).
+  try { ensureMinimalProjectStructure(dir, basename); } catch {}
   return basename;
 }
 function isProjectMounted(project) { return mountedProjects.has(String(project || '')); }
@@ -1725,6 +1729,21 @@ app.use('/preview', (req, res, next) => {
       if (fsc.existsSync(idxHtml)) {
         setStaticPreviewHeaders(res, idxHtml);
         return res.sendFile(idxHtml);
+      }
+      // Sem index.html na raiz: verifica se é projeto de framework com entry próprio.
+      // Se não tiver entry reconhecível, devolve página de erro CLARA (não 404 cru).
+      const pkgPath = path.join(base, 'package.json');
+      let hasFrameworkEntry = false;
+      if (fsc.existsSync(pkgPath)) {
+        try {
+          const pkg = JSON.parse(fsc.readFileSync(pkgPath, 'utf8'));
+          const deps = Object.assign({}, pkg.dependencies, pkg.devDependencies);
+          const fw = detectFrameworkEntry(base, deps, pkg.scripts || {});
+          if (fw && fw.entry) hasFrameworkEntry = true;
+        } catch {}
+      }
+      if (!hasFrameworkEntry) {
+        return res.status(200).type('html').send(projectNoEntryPage(slug, base));
       }
     }
     const staticHandler = express.static(base, {
@@ -3282,7 +3301,12 @@ ${modo}
 - Diretório de trabalho: ${opts.projectDir || WORKSPACE_ROOT}
 - Ferramentas: read_file, write_file, delete_file, run_command, list_dir
 - Ao usar write_file: ENVIE SEMPRE O ARQUIVO COMPLETO. Use list_dir para ver o que já existe.
-- Prefira Tailwind via CDN + HTML único para protótipos (isso entrega RÁPIDO e FUNCIONA).
+- **TIPO DE PROJETO E PREVIEW (OBRIGATÓRIO)**: o "Preview Inteligente" do TIAgente só reconhece como servidor de desenvolvimento **Vite, Next ou react-scripts** (exigindo o binário instalado em node_modules/.bin) — ou um **index.html na raiz** servido como site estático. Portanto, ao criar SITE / WEB APP / LANDING / FRONTEND, siga SEMPRE:
+  1. Use **Vite** como padrão. Crie na RAIZ do projeto: package.json (com "vite" em devDependencies e scripts.dev="vite"), index.html contendo a UI da aplicação (seções, formulários, inputs, botões, <script type="module">) e o JS/CSS em src/ (React é opcional — ex.: src/main.jsx).
+  2. Depois de criar os arquivos, RODE "npm install" (via run_command) na pasta do projeto — sem isso o preview NÃO reconhece o dev server.
+  3. SEMPRE deixe um **index.html na raiz**. Se o projeto tiver backend (Express etc.), ele NÃO substitui o frontend: gere também o frontend (Vite) + index.html na raiz.
+  4. NUNCA entregue um projeto com só package.json de backend (ex.: "start":"node server.js") e sem index.html na raiz — o preview falha com "sem servidor de desenvolvimento reconhecido".
+  5. Alternativas aceitas: Next.js (scripts.dev="next dev") ou react-scripts (dev="react-scripts start"). Para protótipos muito rápidos, um único index.html estático na raiz também é aceito.
 - Não use placeholders, TODOs, "// implemente aqui".
 - Linguagem: Português Brasileiro natural.
 
@@ -4150,8 +4174,66 @@ async function stopProjectPreviewServer(slug) {
 const PREVIEW_DEV_BINS = { vite: [], 'react-scripts': ['start'], next: ['dev'] };
 const previewDevServers = new Map(); // slug -> { proc, port, url, bin }
 
+// Página de erro clara quando o projeto não tem entrada reconhecível.
+function projectNoEntryPage(slug, dir) {
+  const safeSlug = String(slug || '').replace(/[<>"']/g, '');
+  const safeDir = String(dir || '').replace(/[<>"']/g, '');
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Projeto sem página inicial — ${safeSlug}</title>
+<style>
+html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f1030;color:#eceaff}
+.wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{max-width:600px;width:100%;padding:32px 28px;border-radius:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18)}
+h1{margin:0 0 10px;font-size:20px}
+p{margin:0 0 8px;color:#c6c2ea;font-size:14px;line-height:1.6}
+code{background:rgba(0,0,0,.3);padding:2px 6px;border-radius:4px;font-size:13px}
+ul{margin:8px 0 0;padding-left:20px;color:#c6c2ea;font-size:13px;line-height:1.7}
+</style></head>
+<body><div class="wrap"><div class="card">
+<h1>Projeto sem página inicial</h1>
+<p>O projeto <code>${safeSlug}</code> ainda não tem uma página de entrada reconhecível.</p>
+<p><strong>Como resolver:</strong></p>
+<ul>
+<li>Peça ao TIAgente para criar o site (ele gera <code>index.html</code> automaticamente).</li>
+<li>Ou crie manualmente um arquivo <code>index.html</code> na raiz do projeto.</li>
+<li>Para Vite/Next/react-scripts, rode <code>npm install</code> para instalar as dependências.</li>
+</ul>
+<p style="margin-top:14px;font-size:12px;color:#8b86c2">Pasta: <code>${safeDir}</code></p>
+</div></div></body></html>`;
+}
+
+// Detecta o PONTO DE ENTRADA real de cada framework, para NÃO presumir HTML puro.
+function detectFrameworkEntry(dir, deps, scripts) {
+  // Vite: sempre index.html na raiz (o Vite exige).
+  if (deps.vite) {
+    if (fsc.existsSync(path.join(dir, 'index.html'))) return { bin: 'vite', entry: 'index.html' };
+    return { bin: 'vite', entry: null, note: 'Vite precisa de index.html na raiz.' };
+  }
+  // Next.js: pode ter pages/ ou app/ (ou src/).
+  if (deps.next) {
+    const nextEntries = [
+      'pages/index.js', 'pages/index.jsx', 'pages/index.tsx',
+      'app/page.js', 'app/page.jsx', 'app/page.tsx',
+      'src/pages/index.js', 'src/pages/index.jsx', 'src/pages/index.tsx',
+      'src/app/page.js', 'src/app/page.jsx', 'src/app/page.tsx',
+    ];
+    for (const e of nextEntries) {
+      if (fsc.existsSync(path.join(dir, e))) return { bin: 'next', entry: e };
+    }
+    return { bin: 'next', entry: null, note: 'Next.js sem página de entrada (pages/ ou app/).' };
+  }
+  // react-scripts (CRA): entrada é public/index.html.
+  if (deps['react-scripts']) {
+    if (fsc.existsSync(path.join(dir, 'public', 'index.html'))) return { bin: 'react-scripts', entry: 'public/index.html' };
+    return { bin: 'react-scripts', entry: null, note: 'react-scripts precisa de public/index.html.' };
+  }
+  return null;
+}
+
 async function detectProjectPreview(slug) {
   const dir = resolveWritableProjectDir(slug);
+  // HTML estático na raiz (protótipos rápidos / Vite também usa isso).
   let entry = null;
   for (const cand of ['index.html', 'index.htm']) {
     if (fsc.existsSync(path.join(dir, cand))) { entry = cand; break; }
@@ -4162,20 +4244,84 @@ async function detectProjectPreview(slug) {
     try { pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')); } catch { pkg = null; }
   }
   let devCommand = null;
+  let frameworkEntry = null;
+  let frameworkNote = null;
   if (pkg) {
     const scripts = pkg.scripts || {};
     const deps = Object.assign({}, pkg.dependencies, pkg.devDependencies);
-    const devScript = String(scripts.dev || scripts.start || '');
-    if (deps.vite && fsc.existsSync(path.join(dir, 'node_modules', '.bin', 'vite'))) devCommand = 'vite';
-    else if (/next/.test(devScript) && fsc.existsSync(path.join(dir, 'node_modules', '.bin', 'next'))) devCommand = 'next';
-    else if (/react-scripts/.test(devScript) && fsc.existsSync(path.join(dir, 'node_modules', '.bin', 'react-scripts'))) devCommand = 'react-scripts';
+    const fw = detectFrameworkEntry(dir, deps, scripts);
+    if (fw) {
+      frameworkEntry = fw.entry;
+      frameworkNote = fw.note || null;
+      const bin = fw.bin;
+      // Só considera devCommand se o binário ESTIVER instalado (node_modules/.bin).
+      if (bin && fsc.existsSync(path.join(dir, 'node_modules', '.bin', bin))) devCommand = bin;
+    }
   }
+  // kind: node (com dev server) > static (entry html) > node (pkg sem dev) > empty.
   let kind;
   if (devCommand) kind = 'node';
-  else if (entry) kind = 'static';
+  else if (entry || frameworkEntry) kind = 'static';
   else if (pkg) kind = 'node';
   else kind = 'empty';
-  return { ok: true, slug, path: dir, kind, entry, devCommand, hasPackage: !!pkg };
+  const entryFinal = entry || frameworkEntry || null;
+  const openable = !!(devCommand || entryFinal);
+  return {
+    ok: true, slug, path: dir, kind,
+    entry: entryFinal,
+    devCommand,
+    hasPackage: !!pkg,
+    openable,            // true se existe entry reconhecível (estático ou dev server)
+    frameworkNote,       // mensagem clara se o framework existe mas falta entry/deps
+    hasDevBin: !!(devCommand && fsc.existsSync(path.join(dir, 'node_modules', '.bin', devCommand))),
+  };
+}
+
+// Garante uma ESTRUTURA MÍNIMA VÁLIDA no projeto: se não houver entry reconhecível,
+// cria um index.html funcional (placeholder) para que a prévia NUNCA fique vazia.
+function ensureMinimalProjectStructure(dir, displayName) {
+  if (!dir || !fsc.existsSync(dir)) return { created: false, reason: 'dir_missing' };
+  const idx = path.join(dir, 'index.html');
+  // Se já existe entry (html na raiz OU package de framework com entry), não sobrescreve.
+  const hasRootHtml = fsc.existsSync(idx);
+  if (hasRootHtml) return { created: false, reason: 'index_exists' };
+  let pkg = null;
+  const pkgPath = path.join(dir, 'package.json');
+  if (fsc.existsSync(pkgPath)) {
+    try { pkg = JSON.parse(fsc.readFileSync(pkgPath, 'utf8')); } catch { pkg = null; }
+  }
+  if (pkg) {
+    const deps = Object.assign({}, pkg.dependencies, pkg.devDependencies);
+    const fw = detectFrameworkEntry(dir, deps, pkg.scripts || {});
+    if (fw && fw.entry) return { created: false, reason: 'framework_entry_exists' };
+  }
+  // Cria placeholder funcional.
+  const name = String(displayName || path.basename(dir) || 'Projeto');
+  const html = `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${name}</title>
+<style>
+  html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f1030;color:#eceaff}
+  .wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{max-width:560px;width:100%;padding:32px 28px;border-radius:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);text-align:center}
+  h1{margin:0 0 8px;font-size:22px}
+  p{margin:0;color:#c6c2ea;font-size:14px;line-height:1.6}
+  .pill{display:inline-block;margin-top:16px;padding:6px 12px;border-radius:999px;background:#6366f1;color:#fff;font-size:12px;letter-spacing:.04em}
+</style>
+</head>
+<body>
+  <div class="wrap"><div class="card">
+    <h1>${name}</h1>
+    <p>Projeto criado com sucesso. Esta é a página inicial padrão. Peça ao TIAgente para construir o site que você deseja.</p>
+    <span class="pill">index.html gerado automaticamente</span>
+  </div></div>
+</body>
+</html>`;
+  fsc.writeFileSync(idx, html, 'utf8');
+  return { created: true, file: 'index.html' };
 }
 
 async function getDevPort() {
@@ -6134,9 +6280,11 @@ app.post('/api/projects', async (req, res) => {
   await fs.mkdir(dir, { recursive: true });
   const marker = path.join(dir, '.project');
   await fs.writeFile(marker, `# ${finalName}\nCriado em ${new Date().toISOString()}\n`, 'utf8').catch(() => {});
+  // ETAPA 2/3: garante estrutura mínima válida (index.html) para a prévia funcionar.
+  const scaffold = ensureMinimalProjectStructure(dir, finalName);
   const prev = await startProjectPreviewServer(finalName);
   const projects = await listProjects();
-  res.json({ ok: true, project: finalName, projects, port: prev?.port || null, previewUrl: prev?.url || null });
+  res.json({ ok: true, project: finalName, projects, port: prev?.port || null, previewUrl: prev?.url || null, scaffold });
 });
 
 app.get('/api/picker/folder', async (req, res) => {
@@ -6284,7 +6432,10 @@ app.post('/api/projects/:slug/dev/start', async (req, res) => {
     }
     const info = await detectProjectPreview(slug);
     if (!info.devCommand) {
-      return res.status(400).json({ ok: false, error: 'Projeto sem servidor de desenvolvimento reconhecido (vite, next ou react-scripts).' });
+      const detail = info.frameworkNote
+        ? ' (' + info.frameworkNote + ')'
+        : ' Instale as dependências com npm install.';
+      return res.status(400).json({ ok: false, error: 'Projeto sem servidor de desenvolvimento reconhecido (vite, next ou react-scripts).' + detail });
     }
     const existing = previewDevServers.get(slug);
     if (existing && !(await isPortFree(existing.port))) {

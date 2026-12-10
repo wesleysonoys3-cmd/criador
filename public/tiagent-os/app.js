@@ -1029,14 +1029,17 @@
         return;
       }
       if (pathLabel) pathLabel.textContent = info.path ? ("Arquivos: " + info.path) : "";
+      // Se o projeto não tem entrada reconhecível, NÃO expõe link de prévia como funcional.
+      if (info.openable === false && !info.devCommand && !info.entry) {
+        var note = info.frameworkNote || "O projeto ainda não tem uma página inicial (index.html).";
+        if (kindLabel) kindLabel.textContent = "Sem página inicial";
+        studioShowError(win, "O projeto “" + value + "” não pode ser pré-visualizado. " + note +
+          (info.hasPackage ? " Peça ao TIAgente para gerar o site ou rode npm install." : " Peça ao TIAgente para criar o site."));
+        return;
+      }
       if (info.kind === "node") {
         if (kindLabel) kindLabel.textContent = "Projeto com dependências" + (info.devCommand ? " (" + info.devCommand + ")" : "");
         previewStudioNodeProject(win, value, info);
-        return;
-      }
-      if (info.kind === "empty") {
-        if (kindLabel) kindLabel.textContent = "Sem página inicial";
-        studioShowError(win, "O projeto “" + value + "” ainda não tem uma página inicial (index.html).");
         return;
       }
       if (kindLabel) kindLabel.textContent = info.entry ? ("Entrada: " + info.entry) : "Projeto HTML";
@@ -1046,7 +1049,13 @@
 
   function previewStudioNodeProject(win, slug, info) {
     if (!info.devCommand) {
-      studioShowError(win, "Projeto com dependências, mas sem servidor de desenvolvimento reconhecido. Use vite, next ou react-scripts com as dependências instaladas.");
+      var detail = info.frameworkNote ||
+        "Use vite, next ou react-scripts com as dependências instaladas (npm install).";
+      studioShowError(win, "Projeto com dependências, mas sem servidor de desenvolvimento reconhecido. " + detail);
+      return;
+    }
+    if (info.hasDevBin === false) {
+      studioShowError(win, "Dependências não instaladas. Rode npm install na pasta do projeto para instalar o " + info.devCommand + ".");
       return;
     }
     studioSetStatus(win, "Iniciando servidor de desenvolvimento…", false);
