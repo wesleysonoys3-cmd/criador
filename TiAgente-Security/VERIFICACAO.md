@@ -60,7 +60,9 @@ O que observar:
 | `watcher.credentialConfigured` | `true` = achou a credencial no `.env` |
 | `watcher.baselineAt` | preenchido = ponto de partida registrado |
 | `summary.up` / `down` | alvos no ar / fora do ar agora |
-| `events` | histórico recente (cadastros, aprovações, papéis) |
+| `sources.auditedCollections` | coleções de auditoria observadas (Fase 3) |
+| `sources.authFailureLogs` | `false` = falhas de login **não** cobertas (precisa Cloud Logging) |
+| `events` | histórico recente (cadastros, aprovações, papéis, ações admin) |
 
 Forçar uma verificação agora (não altera nada):
 
@@ -123,9 +125,24 @@ curl -s -X PUT http://127.0.0.1:3400/api/monitor/targets \
 
 ---
 
-## 8. Limites conhecidos
+## 8. O que o vigia observa hoje
 
-- Sinais de **segurança fina** (falhas de autenticação, acessos admin incomuns) **não** estão
-  no Firestore; exigem Cloud Logging/Auth — reservado para a Fase 3.
+**Fase 2 — cadastros e permissões**
+- Novos usuários, novos cadastros profissionais, perfis publicados.
+- KYC e verificação de identidade: pendências (aguardando aprovação) e decisões.
+- Novas concessões de papel `admin`/`moderador` (alerta alto).
+
+**Fase 3 — auditoria administrativa (somente leitura)**
+- `admin_audit_logs` — cada ação administrativa (arquivamento, campanhas, configurações,
+  suporte, expurgo). Ações de risco (expurgo, alteração de configurações/planos) vêm como **prioridade alta**.
+- `identity_audit_logs` — submit/aprovação/rejeição/reenvio/**revogação**/expurgo de identidade.
+- `account_deletion_logs` — exclusões de conta.
+- `referral_audit_logs` — auditoria de indicações.
+
+## 9. Limites conhecidos
+
+- **Falhas de autenticação** e **acessos suspeitos de login** **não** estão no Firestore;
+  exigem **Cloud Logging** (`roles/logging.viewer`) — ainda **não** implementado
+  (aparece como `sources.authFailureLogs:false`).
 - O vigia é **somente leitura**; nunca grava, altera ou apaga nada no Ajeita Aí.
 - Correções só acontecem com **autorização** do proprietário (branch → testes → aprovação).

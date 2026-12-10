@@ -1,8 +1,11 @@
 // ============================================================
-//  TiAgente Security · Vigia de Cadastros e Permissões (FASE 2)
+//  TiAgente Security · Vigia de Cadastros, Permissões e Segurança
+//  (FASE 2: cadastros/aprovações · FASE 3: atividades administrativas)
 //  - SOMENTE LEITURA no Firestore do Ajeita Aí (apenas .get())
 //  - 100% determinístico (NÃO usa IA)
-//  - Detecta eventos relevantes de cadastro/aprovação/permissão
+//  - Detecta eventos de cadastro/aprovação/permissão e de auditoria
+//    administrativa (admin_audit_logs, identity_audit_logs,
+//    account_deletion_logs, referral_audit_logs)
 //  - Deduplica por documento; estabelece baseline na 1ª execução
 //  - Persiste o último estado conhecido em disco
 //  - Alerta por: log, estado consultável (painel TIAgente) e e-mail (opcional)
@@ -179,6 +182,93 @@ const STATE_SIGNALS = [
 
 const PRIVILEGED_ROLES = ['admin', 'moderator'];
 
+/* ------------------------------------------------------------
+   FASE 3 — SINAIS DE SEGURANÇA (auditoria administrativa).
+   Reaproveitam o mesmo mecanismo "cursor" acima; apenas observam
+   as coleções de auditoria que o próprio Ajeita Aí já grava.
+------------------------------------------------------------ */
+const ADMIN_ACTION_LABELS = {
+  order_archive: 'Arquivamento de pedido',
+  marketing_campaign_delete: 'Exclusão de campanha (marketing)',
+  marketing_campaign_send: 'Envio de campanha (marketing)',
+  communication_campaign_send: 'Envio de campanha (comunicação)',
+  communication_campaign_delete: 'Exclusão de campanha (comunicação)',
+  communication_automation_update: 'Alteração de automação (comunicação)',
+  communication_holiday_update: 'Alteração de feriado (comunicação)',
+  communication_campaign_from_promo: 'Campanha criada a partir de promoção',
+  communication_settings_update: 'Alteração de configurações (comunicação)',
+  home_settings_updated: 'Alteração de configurações da home',
+  coin_plan_updated: 'Alteração de plano de moedas',
+  settings_updated: 'Alteração de configurações gerais',
+  support_request_update: 'Atualização de solicitação de suporte',
+  purge: 'Expurgo definitivo de dados',
+};
+// Ações administrativas que merecem atenção imediata (prioridade alta).
+const HIGH_RISK_ADMIN_ACTIONS = new Set([
+  'purge',
+  'settings_updated',
+  'coin_plan_updated',
+  'communication_settings_update',
+  'home_settings_updated',
+  'marketing_campaign_delete',
+  'communication_campaign_delete',
+]);
+
+const IDENTITY_ACTION_LABELS = {
+  submit: 'Envio para análise',
+  approve: 'Aprovação',
+  reject: 'Rejeição',
+  request_resubmission: 'Solicitação de reenvio',
+  revoke: 'Revogação',
+  purge: 'Expurgo',
+};
+
+const AUDIT_SIGNALS = [
+  {
+    id: 'admin.actions',
+    area: 'Segurança',
+    collection: 'admin_audit_logs',
+    timeField: 'createdAt',
+    severity: (d) => (HIGH_RISK_ADMIN_ACTIONS.has(d.action) ? 'alto' : 'medio'),
+    label: (d) => `Ação administrativa: ${ADMIN_ACTION_LABELS[d.action] || d.action || 'desconhecida'}`,
+    detail: (d) =>
+      `por ${d.actorEmail || d.actorUid || '?'} (${d.actorRole || '?'}) · ` +
+      `alvo ${d.targetType || '?'}=${d.targetId || '?'}` +
+      `${d.reason ? ' · ' + d.reason : ''}`,
+  },
+  {
+    id: 'identity.audit',
+    area: 'Segurança',
+    collection: 'identity_audit_logs',
+    timeField: 'timestamp',
+    severity: (d) => (d.action === 'revoke' || d.action === 'purge' ? 'alto' : 'medio'),
+    label: (d) => `Identidade · ${IDENTITY_ACTION_LABELS[d.action] || d.action || 'ação'}`,
+    detail: (d) =>
+      `uid alvo=${d.uid || '?'} · por admin=${d.adminUid || '?'}${d.reason ? ' · ' + d.reason : ''}`,
+  },
+  {
+    id: 'accounts.deleted',
+    area: 'Segurança',
+    collection: 'account_deletion_logs',
+    timeField: 'createdAt',
+    severity: 'alto',
+    label: () => 'Conta de usuário EXCLUÍDA',
+    detail: (d) => `titular=${d.actorUid || '?'} (${d.actorRole || '?'})`,
+  },
+  {
+    id: 'referrals.audit',
+    area: 'Segurança',
+    collection: 'referral_audit_logs',
+    timeField: 'createdAt',
+    severity: 'baixo',
+    label: (d) => `Auditoria de indicações: ${d.action || 'evento'}`,
+    detail: (d) => `${d.targetUid ? 'uid=' + d.targetUid + ' · ' : ''}${d.reason || ''}`.trim() || 'registro de auditoria',
+  },
+];
+
+// Todos os sinais temporais (cadastros/permissões + auditoria de segurança).
+const ALL_CURSOR_SIGNALS = [...CURSOR_SIGNALS, ...AUDIT_SIGNALS];
+
 /* ---------------- helpers ---------------- */
 function ensureDir() {
   if (!fs.existsSync(WATCHER_DIR)) fs.mkdirSync(WATCHER_DIR, { recursive: true });
@@ -246,12 +336,20 @@ for (const k of ['cursors', 'recentIds', 'seen', 'counts']) {
 if (!state.privileged || typeof state.privileged !== 'object') state.privileged = { admin: [], moderator: [] };
 if (!Array.isArray(state.events)) state.events = [];
 
+function resolveSeverity(sig, data) {
+  try {
+    return typeof sig.severity === 'function' ? sig.severity(data) : sig.severity;
+  } catch {
+    return sig.severity || 'baixo';
+  }
+}
+
 function buildEvent(sig, id, data) {
   return {
     id: `${sig.id}:${id}:${Date.now()}`,
     signal: sig.id,
     area: sig.area,
-    severity: sig.severity,
+    severity: resolveSeverity(sig, data),
     awaiting: !!sig.awaiting,
     refId: id,
     at: nowIso(),
@@ -349,7 +447,7 @@ async function runOnce({ manual = false } = {}) {
 
     // ---- baseline: registra o ponto de partida sem emitir eventos ----
     if (first) {
-      for (const sig of CURSOR_SIGNALS) {
+      for (const sig of ALL_CURSOR_SIGNALS) {
         try {
           const top = await db.collection(sig.collection).orderBy(sig.timeField, 'desc').limit(1).get();
           const doc = top.docs[0];
@@ -391,7 +489,7 @@ async function runOnce({ manual = false } = {}) {
       });
     } else {
       // ---- sinais por cursor (eventos pontuais) ----
-      for (const sig of CURSOR_SIGNALS) {
+      for (const sig of ALL_CURSOR_SIGNALS) {
         try {
           const cursor = Number(state.cursors[sig.id]) || 0;
           const snap = await db
@@ -559,6 +657,13 @@ function getStatus() {
       lastError: state.self.lastError || null,
       emailAlerts: !!(ALERT_TO && (process.env.SMTP_HOST || '').trim()),
       alertEmailTo: ALERT_TO || null,
+    },
+    sources: {
+      firestoreReadOnly: true,
+      auditedCollections: AUDIT_SIGNALS.map((s) => s.collection),
+      // Falhas de autenticação/acessos suspeitos NÃO estão no Firestore:
+      // exigem Cloud Logging + papel roles/logging.viewer (fora do escopo atual).
+      authFailureLogs: false,
     },
     awaiting,
     privileged: {
