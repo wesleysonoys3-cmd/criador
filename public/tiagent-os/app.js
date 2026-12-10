@@ -1372,7 +1372,7 @@
   }
 
   // Central de projetos (FASE 3): reúne jogos, sites e agentes num só lugar.
-  var PROJETOS = { loaded: false, loading: false, error: null, items: [], filter: "todos", query: "" };
+  var PROJETOS = { loaded: false, loading: false, error: null, items: [], filter: "todos", query: "", selected: {} };
 
   function projetosDate(ms) {
     var n = Number(ms);
@@ -1413,6 +1413,47 @@
     }
     items.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
     return items;
+  }
+
+  // Identificador estável de cada projeto na lista (para seleção/pagamento).
+  function projetosKey(it) { return it.kind + ":" + (it.slug || it.name || ""); }
+
+  function projetosSelectedKeys() {
+    var keys = [];
+    for (var k in PROJETOS.selected) if (PROJETOS.selected[k]) keys.push(k);
+    return keys;
+  }
+
+  // Itens que respeitam o filtro de tipo e a busca atual.
+  function projetosVisibleItems() {
+    var q = String(PROJETOS.query || "").replace(/^\s+|\s+$/g, "").toLowerCase();
+    var visible = [];
+    var i, it;
+    for (i = 0; i < PROJETOS.items.length; i++) {
+      it = PROJETOS.items[i];
+      if (PROJETOS.filter !== "todos" && it.kind !== PROJETOS.filter) continue;
+      if (q && String(it.name).toLowerCase().indexOf(q) < 0) continue;
+      visible.push(it);
+    }
+    return visible;
+  }
+
+  // Sincroniza a barra de pagamento (contador, "Selecionar tudo" e botão Pagar).
+  function updateProjetosPaybar(win) {
+    if (!win) return;
+    var keys = projetosSelectedKeys();
+    var countEl = document.getElementById(win.id + "-projetos-selcount");
+    if (countEl) countEl.textContent = keys.length + (keys.length === 1 ? " selecionado" : " selecionados");
+    var payBtn = win.content.querySelector(".projetos-pay");
+    if (payBtn) payBtn.disabled = keys.length === 0;
+    var master = win.content.querySelector("[data-projetos-check-all]");
+    if (master) {
+      var vis = projetosVisibleItems();
+      var sel = 0;
+      for (var i = 0; i < vis.length; i++) if (PROJETOS.selected[projetosKey(vis[i])]) sel++;
+      master.checked = vis.length > 0 && sel === vis.length;
+      master.indeterminate = sel > 0 && sel < vis.length;
+    }
   }
 
   function setProjetosState(win, message, mode) {
@@ -1460,13 +1501,18 @@
   }
 
   function projetosCardHtml(it) {
+    var key = projetosKey(it);
+    var isSel = PROJETOS.selected[key] ? " selected" : "";
     var actions = '<button type="button" class="action-button" data-projetos-act="open" data-projetos-app="' + it.app + '"'
       + (it.slug ? ' data-projetos-slug="' + escapeHtml(it.slug) + '"' : "") + ">"
       + (it.kind === "jogo" ? "Testar" : "Abrir") + "</button>";
     if (it.kind === "jogo") actions += '<button type="button" class="action-button" data-projetos-act="open" data-projetos-app="gamestudio">Editar</button>';
     if (it.url) actions += '<button type="button" class="action-button" data-projetos-act="preview" data-projetos-url="' + escapeHtml(it.url) + '"'
       + (it.slug ? ' data-projetos-slug="' + escapeHtml(it.slug) + '"' : "") + ">Ver</button>";
-    return '<article class="projetos-card">'
+    return '<article class="projetos-card' + isSel + '">'
+      + '<label class="projetos-card-check" title="Selecionar para pagar">'
+      + '<input type="checkbox" class="projetos-check" data-projetos-check="' + escapeHtml(key) + '"'
+      + (PROJETOS.selected[key] ? " checked" : "") + ' aria-label="Selecionar ' + escapeHtml(it.name) + '"></label>'
       + '<div class="projetos-card-body"><span class="projetos-kind kind-' + it.kind + '">' + escapeHtml(it.kindLabel) + "</span>"
       + '<strong class="projetos-name">' + escapeHtml(it.name) + "</strong>"
       + '<span class="projetos-sub">' + escapeHtml(it.sub) + "</span>"
@@ -1478,16 +1524,9 @@
     var list = document.getElementById(win.id + "-projetos-list");
     var countEl = document.getElementById(win.id + "-projetos-count");
     if (!list) return;
-    var q = String(PROJETOS.query || "").replace(/^\s+|\s+$/g, "").toLowerCase();
-    var visible = [];
-    var i, it;
-    for (i = 0; i < PROJETOS.items.length; i++) {
-      it = PROJETOS.items[i];
-      if (PROJETOS.filter !== "todos" && it.kind !== PROJETOS.filter) continue;
-      if (q && String(it.name).toLowerCase().indexOf(q) < 0) continue;
-      visible.push(it);
-    }
+    var visible = projetosVisibleItems();
     var html = "";
+    var i;
     for (i = 0; i < visible.length; i++) html += projetosCardHtml(visible[i]);
     list.innerHTML = html;
     if (countEl) countEl.textContent = visible.length + (visible.length === 1 ? " projeto" : " projetos");
@@ -1496,6 +1535,7 @@
     } else {
       setProjetosState(win, null, null);
     }
+    updateProjetosPaybar(win);
   }
 
   function renderProjetos(win) {
@@ -1512,11 +1552,18 @@
       + '<p class="projetos-hint">Tudo que você criou — jogos, sites e agentes — em um só lugar.</p>'
       + '<div class="projetos-toolbar"><input class="text-field" id="' + win.id + '-projetos-search" type="text" placeholder="Pesquisar por nome" aria-label="Pesquisar projetos" value="' + escapeHtml(PROJETOS.query) + '" autocomplete="off">'
       + '<div class="projetos-filters" role="group" aria-label="Filtrar por tipo">' + fhtml + "</div></div>"
+      + '<div class="projetos-paybar">'
+      + '<label class="projetos-selectall"><input type="checkbox" class="projetos-check" data-projetos-check-all="1"> Selecionar tudo</label>'
+      + '<span class="projetos-selcount" id="' + win.id + '-projetos-selcount">0 selecionados</span>'
+      + '<span class="projetos-payresult" id="' + win.id + '-projetos-payresult" role="status"></span>'
+      + '<button type="button" class="action-button projetos-pay" data-projetos-act="pay" disabled>Pagar</button>'
+      + "</div>"
       + '<div class="projetos-count" id="' + win.id + '-projetos-count"></div>'
       + '<div class="projetos-state" id="' + win.id + '-projetos-state" role="status"></div>'
       + '<div class="projetos-list" id="' + win.id + '-projetos-list"></div></div>';
     if (!PROJETOS.loaded && !PROJETOS.loading) loadProjetos(win);
     else if (PROJETOS.loaded) renderProjetosList(win);
+    updateProjetosPaybar(win);
     setStatusLine(win, "Central de projetos");
   }
 
@@ -1525,6 +1572,22 @@
     var win = findWindow("projetos");
     if (act === "refresh") { PROJETOS.loaded = false; PROJETOS.error = null; loadProjetos(win); return; }
     if (act === "filter") { PROJETOS.filter = btn.getAttribute("data-projetos-filter") || "todos"; if (win) renderProjetos(win); return; }
+    if (act === "pay") {
+      var keys = projetosSelectedKeys();
+      if (!keys.length) { showNotice("Selecione ao menos um projeto para pagar."); return; }
+      var byKey = {};
+      var pi;
+      for (pi = 0; pi < PROJETOS.items.length; pi++) byKey[projetosKey(PROJETOS.items[pi])] = PROJETOS.items[pi].name;
+      var names = [];
+      for (pi = 0; pi < keys.length; pi++) names.push(byKey[keys[pi]] || keys[pi]);
+      var shown = names.slice(0, 5).join(", ") + (names.length > 5 ? " e mais " + (names.length - 5) : "");
+      var msg = "Pagamento (demonstração) · " + keys.length + (keys.length === 1 ? " projeto" : " projetos") + ": " + shown + ". Nenhuma cobrança real foi feita.";
+      var resultEl = win ? document.getElementById(win.id + "-projetos-payresult") : null;
+      if (resultEl) resultEl.textContent = msg;
+      showNotice("Pagamento simulado (demonstração).");
+      if (win) setStatusLine(win, "Pagamento simulado · " + keys.length + " projeto(s)");
+      return;
+    }
     if (act === "open") {
       var app = btn.getAttribute("data-projetos-app") || "studio";
       var slug = btn.getAttribute("data-projetos-slug");
@@ -2843,6 +2906,27 @@
 
   function handleChange(event) {
     var target = event.target;
+    if (target.hasAttribute && target.hasAttribute("data-projetos-check-all")) {
+      var visAll = projetosVisibleItems();
+      var ai, ak;
+      for (ai = 0; ai < visAll.length; ai++) {
+        ak = projetosKey(visAll[ai]);
+        if (target.checked) PROJETOS.selected[ak] = true; else delete PROJETOS.selected[ak];
+      }
+      renderProjetosList(findWindow("projetos"));
+      return;
+    }
+    if (target.getAttribute && target.getAttribute("data-projetos-check")) {
+      var pkey = target.getAttribute("data-projetos-check");
+      if (target.checked) PROJETOS.selected[pkey] = true; else delete PROJETOS.selected[pkey];
+      var pcard = target.closest ? target.closest(".projetos-card") : null;
+      if (pcard) pcard.className = "projetos-card" + (target.checked ? " selected" : "");
+      var pwin = findWindow("projetos");
+      var pres = pwin ? document.getElementById(pwin.id + "-projetos-payresult") : null;
+      if (pres) pres.textContent = "";
+      updateProjetosPaybar(pwin);
+      return;
+    }
     if (target.getAttribute("data-label-app")) {
       var id = target.getAttribute("data-label-app");
       var value = target.value.replace(/^\s+|\s+$/g, "");

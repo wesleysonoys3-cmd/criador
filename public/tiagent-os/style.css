@@ -1826,6 +1826,7 @@ button {
 }
 .projetos-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .projetos-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1835,6 +1836,9 @@ button {
   border-radius: 14px;
   background: #fff;
 }
+.projetos-card.selected { border-color: #7c3aed; box-shadow: 0 0 0 1px #7c3aed inset; background: #faf8ff; }
+.projetos-card-check { position: absolute; top: 11px; right: 11px; display: inline-flex; cursor: pointer; }
+.projetos-check { width: 16px; height: 16px; accent-color: #7c3aed; cursor: pointer; }
 .projetos-card-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .projetos-kind {
   padding: 2px 8px;
@@ -1854,6 +1858,22 @@ button {
 .projetos-date { color: #9a9bb0; font-size: 11px; }
 .projetos-card-actions { display: flex; gap: 8px; }
 .projetos-card-actions .action-button { flex: 1 1 auto; }
+.projetos-paybar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #ece9f5;
+  border-radius: 12px;
+  background: #faf9fe;
+}
+.projetos-selectall { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; color: #4a4b66; font-size: 13px; }
+.projetos-selcount { color: #6b6c86; font-size: 12px; }
+.projetos-payresult { flex: 1 1 160px; color: #166534; font-size: 12px; }
+.projetos-pay { margin-left: auto; }
+.projetos-pay[disabled] { opacity: .5; cursor: not-allowed; }
 
 @media (max-width: 760px) {
   .menubar { padding: 0 8px; }

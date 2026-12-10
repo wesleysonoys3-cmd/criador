@@ -9291,7 +9291,10 @@ wss.on('connection', (ws) => {
       console.log('[WS chat:send] session=' + String(sessionId).slice(0, 8) + ' | session.project=' + (session.project || '') + ' | prompt=' + String(msg.text || '').slice(0, 60).replace(/\s+/g, ' '));
       session.lastActive = Date.now();
       // AUTO-PROJETO (chat do TIAgente): ao criar um site, gera a pasta do projeto
-      // com nome derivado do pedido — em vez de gravar no projeto ativo.
+      // com nome derivado do pedido e JÁ entrega o site como UM ÚNICO index.html
+      // autossuficiente (mesmo caminho do POST /api/projects). Evita scaffolds de
+      // framework (Vite/React) que não rodam na prévia e deixam a tela em branco/escura.
+      let deliveredSite = false;
       try {
         const AUTO_SITE_RE = /\b(site|website|web-?site|p[aá]gina|landing\s?page|app|aplicativo|aplica[cç][aã]o|sistema|projeto|portf[oó]lio|loja|blog|dashboard|jogo|game)\b/i;
         if (session.clientKind === 'tiagent' && !session.__autoProjectLocked &&
@@ -9301,11 +9304,32 @@ wss.on('connection', (ws) => {
           session.__autoProjectLocked = finalName;
           ws.project = finalName;
           lastRequestedProject = finalName;
+          // Gera o site como um HTML ÚNICO (autossuficiente) e grava em index.html.
+          try {
+            const gen = await generateSiteHtml(finalName, msg.text);
+            if (gen.html && isCompleteSiteHtml(gen.html)) {
+              const dir = resolveWritableProjectDir(finalName);
+              await fs.mkdir(dir, { recursive: true });
+              await fs.writeFile(path.join(dir, 'index.html'), gen.html, 'utf8');
+              deliveredSite = true;
+              console.log('[auto-projeto] site gerado (HTML único) via ' + gen.provider + '/' + gen.model + ' → ' + finalName);
+            } else {
+              console.warn('[auto-projeto] geração direta incompleta:', (gen && gen.error) || 'sem HTML completo');
+            }
+          } catch (eGen) {
+            console.warn('[auto-projeto] falha ao gerar site:', (eGen && eGen.message) || eGen);
+          }
           try { await startProjectPreviewServer(finalName); } catch {}
           const projects = await listProjects();
           emit(ws, 'project:created', { project: finalName, projects });
           emit(ws, 'file:tree:refresh', { project: finalName });
-          console.log('[auto-projeto] TIAgente criou o projeto "' + finalName + '" a partir do pedido');
+          if (deliveredSite) {
+            emit(ws, 'message:ai', { text: `Pronto! Criei o site "${finalName}" como uma página HTML completa e autossuficiente. Já abri no Estúdio para você conferir.` });
+            emit(ws, 'agent:done', { reason: 'finished' });
+            console.log('[auto-projeto] TIAgente entregou o site "' + finalName + '" pelo chat');
+          } else {
+            console.log('[auto-projeto] TIAgente criou a pasta "' + finalName + '" (geração direta falhou; seguindo para o agente)');
+          }
         }
       } catch (eAutoProj) {
         console.warn('[auto-projeto] falhou:', (eAutoProj && eAutoProj.message) || eAutoProj);
@@ -9325,6 +9349,9 @@ wss.on('connection', (ws) => {
           });
         }
       } catch {}
+      // Se o site já foi entregue como HTML único, não dispara o fluxo do agente
+      // (que montaria um projeto de framework não executável na prévia).
+      if (deliveredSite) return;
       // FASE 2 · TASK ORCHESTRATOR (PARTE 3 + PARTE 4 do spec):
       // A mensagem vira uma TAREFA INDEPENDENTE. O chat NUNCA fica bloqueado —
       // novas mensagens criam NOVAS tarefas; a tarefa anterior NÃO é abortada.
