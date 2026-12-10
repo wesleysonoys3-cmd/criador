@@ -43,6 +43,16 @@ const els = {
   urlOwnCheck: $('#sec-url-own-check'),
   urlWafCheck: $('#sec-url-waf-check'),
   toast: $('#sec-toast'),
+  /* FASE 4 · Central de Notificações */
+  notifBell: $('#sec-notif-bell'),
+  notifBadge: $('#sec-notif-badge'),
+  notifModal: $('#sec-modal-notif'),
+  notifClose: $('#sec-modal-notif-close'),
+  notifList: $('#sec-notif-list'),
+  notifSubtitle: $('#sec-notif-subtitle'),
+  notifFilters: $('#sec-notif-filters'),
+  notifRefresh: $('#sec-notif-refresh'),
+  notifReadAll: $('#sec-notif-readall'),
 };
 
 const state = {
@@ -56,6 +66,11 @@ const state = {
   approvedFindingIds: new Set(),
   lastUrlReport: null,
   _urlConfirm: { token: null, ttl: null, ttlTimer: null },
+  /* FASE 4 · Central de Notificações */
+  notifications: [],
+  notifUnread: 0,
+  notifFilter: 'all',
+  _lastHigh: 0,
 };
 
 /* ================= Helpers UI ================= */
@@ -75,6 +90,7 @@ function sevBadge(s) {
     case 'medio':   return `<span class="px-2 py-0.5 text-[9.5px] rounded-md font-bold uppercase tracking-wide bg-amber-500/10 text-amber-300 border border-amber-400/30">Médio</span>`;
     case 'baixo':   return `<span class="px-2 py-0.5 text-[9.5px] rounded-md font-bold uppercase tracking-wide bg-cyan-500/10 text-cyan-300 border border-cyan-400/30">Baixo</span>`;
     case 'seguro':  return `<span class="px-2 py-0.5 text-[9.5px] rounded-md font-bold uppercase tracking-wide bg-emerald-500/10 text-emerald-300 border border-emerald-400/30">Seguro</span>`;
+    case 'info':    return `<span class="px-2 py-0.5 text-[9.5px] rounded-md font-bold uppercase tracking-wide bg-slate-500/10 text-slate-300 border border-slate-400/20">Info</span>`;
     default:        return `<span class="px-2 py-0.5 text-[9.5px] rounded-md font-bold uppercase tracking-wide bg-white/5 text-slate-400 border border-white/10">?</span>`;
   }
 }
@@ -141,6 +157,19 @@ function fmtDate(ts) { try { return new Date(ts).toLocaleString('pt-BR'); } catc
   els.urlOwnCheck?.addEventListener('change', updateUrlConfirmBtnState);
   els.urlWafCheck?.addEventListener('change', updateUrlConfirmBtnState);
   els.urlModalConfirmBtn?.addEventListener('click', runUrlAuditStep2);
+
+  // Central de Notificações (FASE 4)
+  els.notifBell?.addEventListener('click', openNotifModal);
+  els.notifClose?.addEventListener('click', closeNotifModal);
+  els.notifModal?.addEventListener('click', (e) => { if (e.target === els.notifModal) closeNotifModal(); });
+  els.notifRefresh?.addEventListener('click', loadNotifications);
+  els.notifReadAll?.addEventListener('click', markAllNotificationsRead);
+  $$('.sec-notif-tab', els.notifFilters).forEach(b => b.addEventListener('click', () => {
+    state.notifFilter = b.dataset.notifFilter || 'all';
+    renderNotifList();
+  }));
+  void loadNotifications();
+  setInterval(() => { void loadNotifications(); }, 20000);
 })();
 
 async function loadProjects() {
@@ -1057,4 +1086,107 @@ function renderUrlAuditReport(report) {
     renderUrlAuditTab();
     toast('Limpo. Pronto para nova auditoria.', 'ok');
   });
+}
+
+/* ================= CENTRAL DE NOTIFICAÇÕES (FASE 4) ================= */
+async function loadNotifications() {
+  try {
+    const r = await fetch('/api/notifications?limit=200').then(x => x.json());
+    if (!r || !r.ok) return;
+    state.notifications = r.items || [];
+    state.notifUnread = (r.notifications && r.notifications.unread) || 0;
+    updateNotifBadge();
+    if (els.notifModal && !els.notifModal.classList.contains('hidden')) renderNotifList();
+    notifyProactive(r);
+  } catch { /* silencioso: painel não deve quebrar se o feed falhar */ }
+}
+function updateNotifBadge() {
+  if (!els.notifBadge) return;
+  const n = state.notifUnread || 0;
+  if (n > 0) { els.notifBadge.textContent = n > 99 ? '99+' : String(n); els.notifBadge.classList.remove('hidden'); }
+  else els.notifBadge.classList.add('hidden');
+}
+function notifyProactive(r) {
+  const ub = (r && r.unreadBySeverity) || {};
+  const high = (ub.alto || 0) + (ub.critico || 0);
+  if (high > (state._lastHigh || 0)) {
+    const delta = high - (state._lastHigh || 0);
+    if (els.notifModal && els.notifModal.classList.contains('hidden')) {
+      toast(`${delta} nova(s) notificação(ões) de alta prioridade.`, 'warn');
+    }
+  }
+  state._lastHigh = high;
+}
+function notifFilterMatch(n) {
+  const f = state.notifFilter;
+  if (f === 'unread') return !n.read;
+  if (f === 'high') return n.severity === 'alto' || n.severity === 'critico';
+  return true;
+}
+function renderNotifList() {
+  const panel = els.notifList;
+  if (!panel) return;
+  $$('.sec-notif-tab', els.notifFilters).forEach(b => { b.dataset.active = b.dataset.notifFilter === state.notifFilter ? '1' : '0'; });
+  const items = (state.notifications || []).filter(notifFilterMatch);
+  if (els.notifSubtitle) els.notifSubtitle.textContent = `${state.notifications.length} no feed · ${state.notifUnread} não lida(s)`;
+  if (!items.length) {
+    const hint = state.notifFilter === 'unread' ? 'Tudo lido.' : state.notifFilter === 'high' ? 'Sem itens de alta prioridade.' : 'Nada detectado ainda.';
+    panel.innerHTML = `<div class="text-[12px] text-slate-500 py-8 text-center">${hint}</div>`;
+    return;
+  }
+  panel.innerHTML = items.map(n => `
+    <div data-notif-id="${escapeAttr(n.id)}" class="notif-item cursor-pointer rounded-xl border border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.04] transition p-3 ${n.read ? 'opacity-60' : ''}">
+      <div class="flex items-start gap-2.5">
+        ${n.read ? '' : '<span class="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 mt-1.5"></span>'}
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap mb-1">
+            ${sevBadge(n.severity)}
+            <span class="text-[9.5px] font-mono px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.03] text-slate-400">${escapeHtml(n.area || '')}</span>
+            <span class="text-[9.5px] text-slate-600 font-mono">${escapeHtml(n.source || '')}</span>
+            <span class="text-[9.5px] text-slate-500 ml-auto">${fmtDate(n.at)}</span>
+          </div>
+          <div class="text-white font-bold text-[12px] leading-tight">${escapeHtml(n.title)}</div>
+          ${n.detail ? `<div class="text-[11px] text-slate-400 leading-snug mt-0.5">${escapeHtml(n.detail)}</div>` : ''}
+        </div>
+      </div>
+    </div>`).join('');
+  $$('.notif-item', panel).forEach(el => el.addEventListener('click', () => {
+    const n = state.notifications.find(x => x.id === el.dataset.notifId);
+    if (n && !n.read) markNotificationRead([n.id]);
+  }));
+}
+async function markNotificationRead(ids) {
+  try {
+    const r = await fetch('/api/notifications/read', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+    }).then(x => x.json());
+    if (r && r.ok) {
+      state.notifUnread = (r.notifications && r.notifications.unread) ?? state.notifUnread;
+      for (const n of state.notifications) if (ids.includes(n.id)) n.read = true;
+      updateNotifBadge();
+      renderNotifList();
+    }
+  } catch {}
+}
+async function markAllNotificationsRead() {
+  try {
+    const r = await fetch('/api/notifications/read', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all: true }),
+    }).then(x => x.json());
+    if (r && r.ok) {
+      for (const n of state.notifications) n.read = true;
+      state.notifUnread = 0;
+      state._lastHigh = 0;
+      updateNotifBadge();
+      renderNotifList();
+      toast('Notificações marcadas como lidas.', 'ok');
+    }
+  } catch {}
+}
+function openNotifModal() {
+  els.notifModal?.classList.remove('hidden');
+  void loadNotifications();
+}
+function closeNotifModal() {
+  els.notifModal?.classList.add('hidden');
 }

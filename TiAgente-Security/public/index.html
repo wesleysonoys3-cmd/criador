@@ -21,6 +21,11 @@
       </div>
     </div>
     <div class="ml-auto flex items-center gap-1.5">
+      <button id="sec-notif-bell" class="relative px-2.5 h-7 rounded-md text-[11px] font-bold bg-white/[0.03] border border-white/[0.06] text-slate-300 hover:bg-white/[0.06] hover:text-white transition flex items-center gap-1.5">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        Notificações
+        <span id="sec-notif-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9.5px] font-bold grid place-items-center">0</span>
+      </button>
       <div id="sec-status-chip" class="px-2.5 h-7 rounded-md text-[10.5px] font-bold bg-white/[0.03] border border-white/[0.06] text-slate-400 flex items-center gap-1.5">
         <span id="sec-status-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
         <span id="sec-status-text">Iniciando…</span>
@@ -137,6 +142,39 @@
     </section>
   </main>
 
+  <!-- MODAL CENTRAL DE NOTIFICAÇÕES (FASE 4) -->
+  <div id="sec-modal-notif" class="fixed inset-0 z-40 hidden bg-black/50 backdrop-blur-sm grid place-items-center p-4">
+    <div class="w-full max-w-2xl rounded-2xl border border-white/[0.06] bg-[#0a0f25] shadow-2xl flex flex-col max-h-[85vh]">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-500 grid place-items-center text-white shrink-0 border border-white/10 shadow-lg shadow-cyan-500/10">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </div>
+          <div class="min-w-0">
+            <div class="text-white font-extrabold text-[14px] leading-tight">Central de Notificações</div>
+            <div id="sec-notif-subtitle" class="text-[10.5px] text-slate-500 truncate mt-0.5">—</div>
+          </div>
+        </div>
+        <button id="sec-modal-notif-close" class="w-8 h-8 rounded-md bg-white/[0.04] border border-white/[0.06] hover:bg-white/[0.08] grid place-items-center text-slate-300">✕</button>
+      </div>
+      <div class="px-5 py-3 border-b border-white/[0.06] flex items-center gap-2 flex-wrap">
+        <div id="sec-notif-filters" class="inline-flex items-center h-8 rounded-lg bg-white/[0.03] border border-white/[0.06] p-0.5 text-[10.5px] font-bold">
+          <button data-notif-filter="all" class="sec-notif-tab px-3 h-full rounded-md transition" data-active="1">Todas</button>
+          <button data-notif-filter="unread" class="sec-notif-tab px-3 h-full rounded-md transition">Não lidas</button>
+          <button data-notif-filter="high" class="sec-notif-tab px-3 h-full rounded-md transition">Alta prioridade</button>
+        </div>
+        <div class="ml-auto flex items-center gap-2">
+          <button id="sec-notif-refresh" class="h-8 px-3 rounded-lg text-[11px] font-bold bg-white/[0.04] border border-white/[0.08] text-slate-300 hover:bg-white/[0.07] hover:text-white transition">↻ Atualizar</button>
+          <button id="sec-notif-readall" class="h-8 px-3 rounded-lg text-[11px] font-bold bg-emerald-500/10 border border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/20 transition">Marcar todas como lidas</button>
+        </div>
+      </div>
+      <div id="sec-notif-list" class="px-5 py-3 space-y-2 overflow-auto flex-1"></div>
+      <div class="px-5 py-2.5 border-t border-white/[0.06] text-[10px] text-slate-500 leading-relaxed">
+        Feed consolidado (determinístico, sem IA) — disponibilidade (monitor FASE 1) + cadastros/aprovações/segurança (vigia FASE 2/3). O vigia é somente leitura; nenhuma correção é aplicada sem a sua autorização.
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL RESTAURAR BACKUP -->
   <div id="sec-modal-backup" class="fixed inset-0 z-40 hidden bg-black/50 backdrop-blur-sm grid place-items-center p-4">
     <div class="w-full max-w-2xl rounded-2xl border border-white/[0.06] bg-[#0a0f25] shadow-2xl">
@@ -221,6 +259,6 @@
   <!-- TOAST -->
   <div id="sec-toast" class="fixed bottom-4 right-4 z-50 hidden px-4 py-2.5 rounded-xl shadow-lg border text-[12px] font-bold backdrop-blur-md max-w-sm break-words"></div>
 
-  <script src="app.js?v=rc26_autofix_scrollfix_20260919"></script>
+  <script src="app.js?v=rc27_notifications_20261210"></script>
 </body>
 </html>

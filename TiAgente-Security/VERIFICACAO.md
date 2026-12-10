@@ -48,6 +48,9 @@ curl -s http://127.0.0.1:3400/api/monitor/status
 
 # Vigia de cadastros/permissões (Fase 2)
 curl -s http://127.0.0.1:3400/api/watcher/status
+
+# Feed consolidado de notificações (Fase 4)
+curl -s http://127.0.0.1:3400/api/notifications
 ```
 
 O que observar:
@@ -63,12 +66,15 @@ O que observar:
 | `sources.auditedCollections` | coleções de auditoria observadas (Fase 3) |
 | `sources.authFailureLogs` | `false` = falhas de login **não** cobertas (precisa Cloud Logging) |
 | `events` | histórico recente (cadastros, aprovações, papéis, ações admin) |
+| `notifications.unread` | não lidas agora no feed consolidado (Fase 4) |
+| `items` | feed: incidentes do monitor + eventos do vigia, do mais recente ao mais antigo |
 
 Forçar uma verificação agora (não altera nada):
 
 ```bash
 curl -s -X POST http://127.0.0.1:3400/api/monitor/check
 curl -s -X POST http://127.0.0.1:3400/api/watcher/check
+curl -s -X POST http://127.0.0.1:3400/api/notifications/refresh
 ```
 
 ---
@@ -77,7 +83,8 @@ curl -s -X POST http://127.0.0.1:3400/api/watcher/check
 
 - `monitor/monitor.log` — disponibilidade (quedas, recuperações).
 - `watcher/watcher.log` — cadastros, aprovações, mudanças de papel.
-- `monitor/state.json`, `watcher/state.json` — último estado conhecido (runtime).
+- `notifications/notifications.log` — itens de alta prioridade do feed (Fase 4).
+- `monitor/state.json`, `watcher/state.json`, `notifications/state.json` — último estado conhecido (runtime).
 
 ---
 
@@ -139,7 +146,21 @@ curl -s -X PUT http://127.0.0.1:3400/api/monitor/targets \
 - `account_deletion_logs` — exclusões de conta.
 - `referral_audit_logs` — auditoria de indicações.
 
-## 9. Limites conhecidos
+## 9. Central de Notificações (Fase 4)
+
+Um **único feed** reúne o que o monitor e o vigia detectam, sem duplicar e sem escrever nas fontes.
+
+- No painel (`http://127.0.0.1:3400`), clique no **sino** no cabeçalho. O número vermelho é o total de não lidas.
+- Filtros no modal: **Tudo**, **Não lidas**, **Alta prioridade**. Clicar num item marca-o como lido.
+- Itens de alta prioridade (alto/crítico) disparam um **aviso no painel** quando chegam.
+- Endpoints (leitura + marcação):
+  - `GET /api/notifications` — feed + resumo (aceita `limit`, `unread=1`, `minSeverity`, `source=monitor|watcher`).
+  - `POST /api/notifications/read` — marca lidas (`{"ids":[...]}` ou `{"all":true}`).
+  - `POST /api/notifications/refresh` — força uma consolidação agora.
+- Configuração no `.env`: `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_REFRESH_MS` (intervalo de consolidação),
+  `NOTIFICATIONS_MAX` (tamanho máximo do feed). **É pull-only**: lê monitor e vigia, nunca os altera.
+
+## 10. Limites conhecidos
 
 - **Falhas de autenticação** e **acessos suspeitos de login** **não** estão no Firestore;
   exigem **Cloud Logging** (`roles/logging.viewer`). Há suporte **opcional e dormente**

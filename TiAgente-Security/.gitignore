@@ -29,3 +29,8 @@ monitor/monitor.log
 watcher/state.json
 watcher/state.json.tmp
 watcher/watcher.log
+
+# Notificações (FASE 4) — feed/estado/log runtime
+notifications/state.json
+notifications/state.json.tmp
+notifications/notifications.log

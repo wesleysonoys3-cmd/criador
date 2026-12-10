@@ -10,6 +10,7 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as monitor from './monitor.js';
 import * as watcher from './watcher.js';
+import * as notifications from './notifications.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2462,6 +2463,50 @@ app.post('/api/watcher/check', async (req, res) => {
 });
 
 /* ============================================================
+   NOTIFICAÇÕES · Central consolidada (FASE 4, determinístico, sem IA)
+   Consolida num único feed os incidentes do monitor (disponibilidade)
+   e os eventos do vigia (cadastros/aprovações/segurança).
+   - GET  /api/notifications        → estado + feed (filtros via query)
+   - POST /api/notifications/read   → marca lidas ({ ids:[...] } ou { all:true })
+   - POST /api/notifications/refresh→ força uma consolidação agora
+   Somente leitura sobre monitor/vigia; não altera o Ajeita Aí.
+============================================================ */
+app.get('/api/notifications', async (req, res) => {
+  try {
+    await notifications.refresh();
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+    const unreadOnly = String(req.query.unread || '') === '1' || String(req.query.unread || '') === 'true';
+    const minSeverity = typeof req.query.minSeverity === 'string' ? req.query.minSeverity : null;
+    const source = (req.query.source === 'monitor' || req.query.source === 'watcher') ? req.query.source : null;
+    res.json({
+      ...notifications.getStatus(),
+      items: notifications.list({ limit, unreadOnly, minSeverity, source }),
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+app.post('/api/notifications/read', (req, res) => {
+  try {
+    const body = req.body || {};
+    const updated = body.all === true
+      ? notifications.markAllRead()
+      : notifications.markRead(Array.isArray(body.ids) ? body.ids : []);
+    res.json({ ok: true, updated, ...notifications.getStatus() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+app.post('/api/notifications/refresh', async (req, res) => {
+  try {
+    const summary = await notifications.refresh();
+    res.json({ ok: true, summary, ...notifications.getStatus() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+
+/* ============================================================
    SPA fallback: qualquer rota não-API retorna index.html
 ============================================================ */
 app.use((req, res, next) => {
@@ -2521,6 +2566,21 @@ const server = app.listen(PORT, HOST, () => {
   } catch (e) {
     console.error('[watcher] falha ao iniciar:', String(e && e.message || e));
   }
+
+  // FASE 4 — Central de notificações consolidada (determinístico, sem IA).
+  // Consolida incidentes do monitor + eventos do vigia num único feed,
+  // exposto em /api/notifications e exibido no painel (sino no cabeçalho).
+  try {
+    notifications.start();
+    const ns = notifications.getStatus();
+    console.log(
+      '[notifications] ativa · intervalo:', ns.notifications.refreshMs + 'ms',
+      '· não lidas:', ns.notifications.unread,
+      '· feed em /api/notifications',
+    );
+  } catch (e) {
+    console.error('[notifications] falha ao iniciar:', String(e && e.message || e));
+  }
 });
 
 server.on('error', (err) => {
@@ -2532,6 +2592,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     try { monitor.stop(); } catch {}
     try { watcher.stop(); } catch {}
+    try { notifications.stop(); } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref?.();
   });
