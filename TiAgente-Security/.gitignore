@@ -24,3 +24,8 @@ server.log
 monitor/state.json
 monitor/state.json.tmp
 monitor/monitor.log
+
+# Watcher (FASE 2) — estado/log runtime
+watcher/state.json
+watcher/state.json.tmp
+watcher/watcher.log

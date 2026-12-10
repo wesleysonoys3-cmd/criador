@@ -9,6 +9,7 @@ import * as zlib from 'node:zlib';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as monitor from './monitor.js';
+import * as watcher from './watcher.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2442,6 +2443,25 @@ app.put('/api/monitor/targets', (req, res) => {
 });
 
 /* ============================================================
+   WATCHER · Cadastros e Permissões (FASE 2, somente leitura)
+   - GET  /api/watcher/status → estado + pendências + eventos
+   - POST /api/watcher/check  → força uma verificação agora
+   Não expõe credenciais; não escreve nada no Ajeita Aí.
+============================================================ */
+app.get('/api/watcher/status', (req, res) => {
+  try { res.json(watcher.getStatus()); }
+  catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+});
+app.post('/api/watcher/check', async (req, res) => {
+  try {
+    const cycle = await watcher.runOnce({ manual: true });
+    res.json({ ok: true, cycle, status: watcher.getStatus() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message || e) });
+  }
+});
+
+/* ============================================================
    SPA fallback: qualquer rota não-API retorna index.html
 ============================================================ */
 app.use((req, res, next) => {
@@ -2484,16 +2504,34 @@ const server = app.listen(PORT, HOST, () => {
   } catch (e) {
     console.error('[monitor] falha ao iniciar:', String(e && e.message || e));
   }
+
+  // FASE 2 — Vigia de cadastros/permissões (determinístico, somente leitura).
+  // Se a credencial Firebase ainda não estiver no .env, o vigia inicia
+  // desconectado e reporta isso explicitamente em /api/watcher/status.
+  try {
+    watcher.start();
+    const ws = watcher.getStatus();
+    console.log(
+      '[watcher]',
+      ws.watcher.credentialConfigured ? 'ativo' : 'AGUARDANDO credencial',
+      '· conectado:', ws.watcher.connected,
+      '· intervalo:', ws.watcher.intervalMs + 'ms',
+      '· status em /api/watcher/status',
+    );
+  } catch (e) {
+    console.error('[watcher] falha ao iniciar:', String(e && e.message || e));
+  }
 });
 
 server.on('error', (err) => {
   console.error('[SERVER ERROR]', err);
 });
 
-// Encerramento limpo: para o loop do monitor para não deixar timers soltos.
+// Encerramento limpo: para os loops do monitor/vigia para não deixar timers soltos.
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     try { monitor.stop(); } catch {}
+    try { watcher.stop(); } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref?.();
   });
