@@ -1464,7 +1464,8 @@
       + (it.slug ? ' data-projetos-slug="' + escapeHtml(it.slug) + '"' : "") + ">"
       + (it.kind === "jogo" ? "Testar" : "Abrir") + "</button>";
     if (it.kind === "jogo") actions += '<button type="button" class="action-button" data-projetos-act="open" data-projetos-app="gamestudio">Editar</button>';
-    if (it.url) actions += '<button type="button" class="action-button" data-projetos-act="preview" data-projetos-url="' + escapeHtml(it.url) + '">Ver</button>';
+    if (it.url) actions += '<button type="button" class="action-button" data-projetos-act="preview" data-projetos-url="' + escapeHtml(it.url) + '"'
+      + (it.slug ? ' data-projetos-slug="' + escapeHtml(it.slug) + '"' : "") + ">Ver</button>";
     return '<article class="projetos-card">'
       + '<div class="projetos-card-body"><span class="projetos-kind kind-' + it.kind + '">' + escapeHtml(it.kindLabel) + "</span>"
       + '<strong class="projetos-name">' + escapeHtml(it.name) + "</strong>"
@@ -1531,7 +1532,18 @@
       if (slug && target && app === "studio") loadStudioPreview(target, slug);
       return;
     }
-    if (act === "preview") { var url = btn.getAttribute("data-projetos-url"); if (url) navigateBrowser(openApp("browser"), url); return; }
+    if (act === "preview") {
+      var url = btn.getAttribute("data-projetos-url");
+      var pslug = btn.getAttribute("data-projetos-slug");
+      // Projeto interno (loopback): usa a rota de prévia da MESMA origem, que
+      // sempre serve os arquivos do workspace, em vez da porta dedicada.
+      if (pslug && url && tinaveIsLocalUrl(url)) {
+        navigateBrowser(openApp("browser"), location.origin + "/preview/" + encodeURIComponent(pslug) + "/");
+        return;
+      }
+      if (url) navigateBrowser(openApp("browser"), url);
+      return;
+    }
   }
 
   // Central de aplicativos: agrupa tudo por categoria e permite pesquisar.
@@ -2306,6 +2318,18 @@
     return "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(raw);
   }
 
+  // Endereços locais (mesma origem/loopback) não passam pelo proxy de internet do
+  // TiNave — o proxy bloqueia hosts privados/reservados, deixando a prévia em branco.
+  function tinaveIsLocalUrl(value) {
+    try {
+      var u = new URL(String(value || ""), location.href);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+      if (u.origin === location.origin) return true;
+      var h = u.hostname.toLowerCase();
+      return h === "localhost" || h === "127.0.0.1" || h === "0.0.0.0" || h === "::1" || h === "[::1]";
+    } catch (e) { return false; }
+  }
+
   function navigateBrowser(win, value, fromHistory) {
     if (!win) return;
     var url = tinaveResolveUrl(value);
@@ -2341,7 +2365,15 @@
       // A página inicial usa srcdoc; ele tem prioridade sobre src e precisa
       // ser removido antes de navegar de verdade.
       if (frame.hasAttribute("srcdoc")) frame.removeAttribute("srcdoc");
-      frame.src = "/api/tinave/proxy?url=" + encodeURIComponent(url);
+      if (tinaveIsLocalUrl(url)) {
+        // Prévia de projeto local: carrega direto no iframe. O proxy de internet
+        // bloqueia loopback e deixaria a página em branco.
+        frame.onload = function () { tinaveLoaded(win); };
+        frame.src = url;
+      } else {
+        frame.onload = null;
+        frame.src = "/api/tinave/proxy?url=" + encodeURIComponent(url);
+      }
     }
     setStatusLine(win, "Abrindo " + shortText(url.replace(/^https?:\/\//, ""), 38));
   }
