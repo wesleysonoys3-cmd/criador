@@ -2015,8 +2015,8 @@
     try { agentSocket = new WebSocket(protocol + location.host + "/ws"); }
     catch (e) { showNotice("Não foi possível conectar ao agente."); return; }
     agentSocket.onopen = function () {
-      if (settings.agentSession) agentSocket.send(JSON.stringify({ type: "session:resume", sessionId: settings.agentSession, project: settings.project || "default" }));
-      else agentSocket.send(JSON.stringify({ type: "session:new", project: settings.project || "default" }));
+      if (settings.agentSession) agentSocket.send(JSON.stringify({ type: "session:resume", sessionId: settings.agentSession, project: settings.project || "default", client: "tiagent" }));
+      else agentSocket.send(JSON.stringify({ type: "session:new", project: settings.project || "default", client: "tiagent" }));
     };
     agentSocket.onmessage = function (event) {
       var message;

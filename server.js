@@ -1588,6 +1588,47 @@ async function ensureProject(project) {
 function isProjectMounted(project) { return mountedProjects.has(String(project || '')); }
 function isFallbackActive(project) { return mountedProjects.get(String(project || ''))?.fallbackInternal === true; }
 
+// ===== AUTO-PROJETO (chat do TIAgente): cria a pasta do projeto a partir do pedido =====
+// Converte texto livre em nome de pasta seguro (minúsculas, sem acento, espaços → hífen).
+function slugifyProjectName(raw) {
+  const cleaned = String(raw || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned.toLowerCase();
+}
+// Cria a pasta do projeto (com marcador .project) e retorna o slug final.
+async function createProjectFolder(rawName) {
+  let finalName = slugifyProjectName(rawName);
+  if (!finalName) finalName = 'projeto-' + Date.now().toString(36);
+  const dir = resolveProjectDir(finalName);
+  await fs.mkdir(dir, { recursive: true });
+  try {
+    const marker = path.join(dir, '.project');
+    await fs.writeFile(marker, `# ${finalName}\nCriado em ${new Date().toISOString()}\n`, 'utf8');
+  } catch {}
+  return finalName;
+}
+// Palavras comuns em pedidos de site que NÃO devem virar nome de pasta.
+const PROJECT_NAME_STOPWORDS = new Set([
+  'quero', 'quer', 'criar', 'crie', 'cria', 'criando', 'faca', 'fazer', 'faz', 'gere', 'gerar', 'gera',
+  'monte', 'montar', 'construa', 'construir', 'desenvolva', 'desenvolver', 'preciso', 'gostaria',
+  'um', 'uma', 'uns', 'umas', 'o', 'a', 'os', 'as', 'de', 'da', 'do', 'das', 'dos', 'para', 'pra',
+  'por', 'em', 'no', 'na', 'nos', 'nas', 'com', 'sem', 'e', 'oi', 'the', 'an', 'of', 'to', 'for', 'please',
+  'site', 'sites', 'pagina', 'paginas', 'website', 'web', 'app', 'aplicativo', 'aplicacao',
+  'sistema', 'landing', 'page', 'landingpage', 'novo', 'nova', 'meu', 'minha', 'seu', 'sua', 'favor',
+]);
+// Deriva um nome curto de pasta a partir do pedido (ex.: "site de clínica odontológica" → "clinica-odontologica").
+function deriveProjectNameFromPrompt(text) {
+  const words = String(text || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter(w => w.length >= 2 && !PROJECT_NAME_STOPWORDS.has(w));
+  return words.slice(0, 5).join('-');
+}
+
 // ===== Helpers: escrita/remoção com FALLBACK AUTOMÁTICO (escapa EPERM/EACCES pasta montada Desktop bloqueada macOS)
 async function writeFileWithAutoFallback(session, args, notifyUser) {
   const slug = session.project || DEFAULT_PROJECT;
@@ -8871,6 +8912,8 @@ wss.on('connection', (ws) => {
       sessionId = crypto.randomBytes(6).toString('hex');
       const sess = getSession(sessionId);
       sess.project = initialProject;
+      sess.clientKind = msg.client || null; // origem do chat (ex.: "tiagent" = TIAgente OS)
+      sess.__autoProjectLocked = null;      // sessão nova → permite criar a pasta na 1ª solicitação de site
       lastRequestedProject = initialProject;
       // FASE 4 · associar a conexão WS à sessão/projeto (para broadcast direcionado)
       ws.sessionId = sessionId; ws.project = sess.project;
@@ -8898,6 +8941,7 @@ wss.on('connection', (ws) => {
         sess = getSession(sessionId);
       }
       sessionId = sess.id;
+      if (msg.client) sess.clientKind = msg.client; // mantém a origem do chat (ex.: "tiagent")
       if (initialProject) sess.project = initialProject;
       if (!sess.project) sess.project = DEFAULT_PROJECT;
       lastRequestedProject = sess.project;
@@ -9246,6 +9290,26 @@ wss.on('connection', (ws) => {
       if (userParts.length === 0) return;
       console.log('[WS chat:send] session=' + String(sessionId).slice(0, 8) + ' | session.project=' + (session.project || '') + ' | prompt=' + String(msg.text || '').slice(0, 60).replace(/\s+/g, ' '));
       session.lastActive = Date.now();
+      // AUTO-PROJETO (chat do TIAgente): ao criar um site, gera a pasta do projeto
+      // com nome derivado do pedido — em vez de gravar no projeto ativo.
+      try {
+        const AUTO_SITE_RE = /\b(site|website|web-?site|p[aá]gina|landing\s?page|app|aplicativo|aplica[cç][aã]o|sistema|projeto|portf[oó]lio|loja|blog|dashboard|jogo|game)\b/i;
+        if (session.clientKind === 'tiagent' && !session.__autoProjectLocked &&
+            AUTO_SITE_RE.test(msg.text || '') && _tiagentClassifyTaskKind(msg.text) === 'build') {
+          const finalName = await createProjectFolder(deriveProjectNameFromPrompt(msg.text));
+          session.project = finalName;
+          session.__autoProjectLocked = finalName;
+          ws.project = finalName;
+          lastRequestedProject = finalName;
+          try { await startProjectPreviewServer(finalName); } catch {}
+          const projects = await listProjects();
+          emit(ws, 'project:created', { project: finalName, projects });
+          emit(ws, 'file:tree:refresh', { project: finalName });
+          console.log('[auto-projeto] TIAgente criou o projeto "' + finalName + '" a partir do pedido');
+        }
+      } catch (eAutoProj) {
+        console.warn('[auto-projeto] falhou:', (eAutoProj && eAutoProj.message) || eAutoProj);
+      }
       // FASE 2 · aprendizagem: registrar correção/preferência explícita do usuário
       try { learnFromUserText(ws, session, msg.text); } catch {}
       // FASE 8 · MEMORY ENGINE (PARTE 10): memória de CONVERSA (tipo volátil,
