@@ -1728,13 +1728,16 @@ app.use('/preview', (req, res, next) => {
     const afterPreview = req.originalUrl.slice(slashIdx + '/preview'.length);
     const afterSlug = afterPreview.replace(/^\/+[^/]+/, '') || '/';
     req.url = afterSlug || '/';
+    // Prioriza a PÁGINA REAL do site (ex.: public/index.html) em vez do placeholder da raiz.
+    const siteEntry = findSiteEntry(base);
+    const staticBase = siteEntry ? siteEntry.root : base;
     if (req.url === '/' || req.url === '') {
-      const idxHtml = path.join(base, 'index.html');
-      if (fsc.existsSync(idxHtml)) {
-        setStaticPreviewHeaders(res, idxHtml);
-        return res.sendFile(idxHtml);
+      if (siteEntry) {
+        const filePath = path.join(siteEntry.root, siteEntry.file);
+        setStaticPreviewHeaders(res, filePath);
+        return res.sendFile(filePath);
       }
-      // Sem index.html na raiz: verifica se é projeto de framework com entry próprio.
+      // Sem página real: verifica se é projeto de framework com entry próprio.
       // Se não tiver entry reconhecível, devolve página de erro CLARA (não 404 cru).
       const pkgPath = path.join(base, 'package.json');
       let hasFrameworkEntry = false;
@@ -1750,7 +1753,7 @@ app.use('/preview', (req, res, next) => {
         return res.status(200).type('html').send(projectNoEntryPage(slug, base));
       }
     }
-    const staticHandler = express.static(base, {
+    const staticHandler = express.static(staticBase, {
       index: ['index.html', 'index.htm'],
       setHeaders: (res, filePath) => setStaticPreviewHeaders(res, filePath),
       extensions: ['html', 'htm'],
@@ -4387,6 +4390,41 @@ function brainEventsSnapshot(limit = 40) {
   return brainEvents.slice(-n).reverse();
 }
 
+// Marcador injetado nos index.html placeholder gerados automaticamente.
+const PLACEHOLDER_MARKER = 'data-tiagent-placeholder="1"';
+// Detecta se um index.html é o placeholder gerado por nós (marcador novo ou texto antigo).
+function isGeneratedPlaceholder(filePath) {
+  try {
+    if (!fsc.existsSync(filePath)) return false;
+    const head = fsc.readFileSync(filePath, 'utf8').slice(0, 2500);
+    return head.includes(PLACEHOLDER_MARKER) || head.includes('index.html gerado automaticamente');
+  } catch { return false; }
+}
+// Escolhe a MELHOR página de entrada REAL para a prévia.
+// Evita servir o placeholder da raiz quando o site de verdade está em public/ dist/ build/.
+// Retorna { root, file } — root é a pasta base dos estáticos, file é o HTML relativo a root.
+function findSiteEntry(dir) {
+  const rootIdx = ['index.html', 'index.htm'];
+  // 1) Entrada REAL na raiz (não-placeholder) tem prioridade.
+  for (const c of rootIdx) {
+    const p = path.join(dir, c);
+    if (fsc.existsSync(p) && !isGeneratedPlaceholder(p)) return { root: dir, file: c };
+  }
+  // 2) Página real em public/ dist/ build/ (site estático montado fora da raiz).
+  for (const sub of ['public', 'dist', 'build']) {
+    for (const f of rootIdx) {
+      const p = path.join(dir, sub, f);
+      if (fsc.existsSync(p) && !isGeneratedPlaceholder(p)) return { root: path.join(dir, sub), file: f };
+    }
+  }
+  // 3) Último recurso: placeholder da raiz (melhor que prévia vazia).
+  for (const c of rootIdx) {
+    const p = path.join(dir, c);
+    if (fsc.existsSync(p)) return { root: dir, file: c };
+  }
+  return null;
+}
+
 // ===== Static preview server separado POR PROJETO =====
 async function startProjectPreviewServer(slug) {
   if (!slug) return null;
@@ -4418,16 +4456,26 @@ async function startProjectPreviewServer(slug) {
   }
   const app2 = express();
   app2.use(cors());
+  // Prioriza a PÁGINA REAL do site (ex.: public/index.html) em vez de um
+  // index.html placeholder gerado automaticamente na raiz. Avaliado a cada
+  // request para refletir sites gerados APÓS o servidor ter iniciado.
   app2.get('/', (req, res, next) => {
-    const idx = path.join(projectDir, 'index.html');
-    if (fsc.existsSync(idx)) return res.redirect('/index.html');
+    const siteEntry = findSiteEntry(projectDir);
+    if (siteEntry) {
+      const filePath = path.join(siteEntry.root, siteEntry.file);
+      setStaticPreviewHeaders(res, filePath);
+      return res.sendFile(filePath);
+    }
     next();
   });
-  app2.use(express.static(projectDir, {
-    index: ['index.html', 'index.htm'],
-    setHeaders: (res, fPath) => setStaticPreviewHeaders(res, fPath),
-    extensions: ['html', 'htm'],
-  }));
+  app2.use((req, res, next) => {
+    const siteEntry = findSiteEntry(projectDir);
+    express.static(siteEntry ? siteEntry.root : projectDir, {
+      index: ['index.html', 'index.htm'],
+      setHeaders: (res, fPath) => setStaticPreviewHeaders(res, fPath),
+      extensions: ['html', 'htm'],
+    })(req, res, next);
+  });
   app2.use((req, res) => res.status(404).type('txt').send('404 — Página não existe neste projeto.'));
   const server = http.createServer(app2);
   await new Promise((resolve, reject) => {
@@ -4575,6 +4623,12 @@ function ensureMinimalProjectStructure(dir, displayName) {
     const fw = detectFrameworkEntry(dir, deps, pkg.scripts || {});
     if (fw && fw.entry) return { created: false, reason: 'framework_entry_exists' };
   }
+  // Se o site real já foi montado fora da raiz (public/ dist/ build/), NÃO cria placeholder.
+  for (const sub of ['public', 'dist', 'build']) {
+    if (fsc.existsSync(path.join(dir, sub, 'index.html')) || fsc.existsSync(path.join(dir, sub, 'index.htm'))) {
+      return { created: false, reason: 'site_entry_exists' };
+    }
+  }
   // Cria placeholder funcional.
   const name = String(displayName || path.basename(dir) || 'Projeto');
   const html = `<!doctype html>
@@ -4593,7 +4647,7 @@ function ensureMinimalProjectStructure(dir, displayName) {
 </style>
 </head>
 <body>
-  <div class="wrap"><div class="card">
+  <div class="wrap" data-tiagent-placeholder="1"><div class="card">
     <h1>${name}</h1>
     <p>Projeto criado com sucesso. Esta é a página inicial padrão. Peça ao TIAgente para construir o site que você deseja.</p>
     <span class="pill">index.html gerado automaticamente</span>
